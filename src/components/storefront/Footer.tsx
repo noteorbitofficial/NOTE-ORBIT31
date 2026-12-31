@@ -1,9 +1,9 @@
 import React from 'react';
-import { BookOpen, ShieldCheck } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import { useNoteOrbit } from '../../context/NoteOrbitContext';
 
 export const Footer: React.FC = () => {
-  const { categories, navigateCustomer, navigateAdmin, websiteSettings } = useNoteOrbit();
+  const { categories, navigateCustomer, websiteSettings } = useNoteOrbit();
 
   return (
     <footer className="border-t border-[#E5D4C2] bg-[#1C172B] text-[#F5E8D9]">
@@ -133,23 +133,12 @@ export const Footer: React.FC = () => {
                   Refund & Delivery Policy
                 </button>
               </li>
-              <li className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => navigateAdmin('dashboard')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-[#5D4B8A] bg-[#5D4B8A]/25 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#5D4B8A]"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#9CDAC3]" />
-                  <span>Admin Dashboard</span>
-                </button>
-              </li>
             </ul>
           </div>
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-between gap-4 border-t border-white/10 pt-6 text-xs text-[#9E94B3] sm:flex-row sm:items-center">
           <p>© {new Date().getFullYear()} {websiteSettings.brandName}. All rights reserved.</p>
-          <p>Phase 1 UI Preview · Payments, emails & backend persistence ready for Phases 2–6.</p>
         </div>
       </div>
     </footer>
