@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import { parseAndValidateGoogleDriveUrl } from '../utils/googleDrive';
 import {
   AiGenerationRecord,
   Category,
@@ -636,13 +637,23 @@ export const firestoreRepository = {
     }
   },
 
-  async saveDeliveryLink(ebookId: string, googleDriveUrl: string): Promise<void> {
+  async updateEbookHasDeliveryLink(id: string, hasDeliveryLink: boolean): Promise<void> {
+    try {
+      await updateDoc(doc(db, 'ebooks', id), { hasDeliveryLink });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `ebooks/${id}`);
+    }
+  },
+
+  async saveDeliveryLink(ebookId: string, googleDriveUrl: string): Promise<string> {
+    const validated = parseAndValidateGoogleDriveUrl(googleDriveUrl);
     try {
       await setDoc(doc(db, 'ebook_delivery_links', ebookId), {
         ebookId,
-        googleDriveUrl: googleDriveUrl.trim(),
+        googleDriveUrl: validated.url,
         updatedAt: new Date().toISOString(),
       });
+      return validated.url;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `ebook_delivery_links/${ebookId}`);
     }

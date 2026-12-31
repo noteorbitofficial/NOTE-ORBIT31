@@ -23,6 +23,7 @@ import {
   getConfirmationEmailSentAt,
   getEbookDriveUrl,
   getEmailVaultStatus,
+  GoogleDriveValidationError,
   listWebhookEvents,
   markConfirmationEmailSent,
   markWebhookEventApplied,
@@ -477,7 +478,12 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid eBook ID.' });
       return;
     }
-    res.json({ ebookId, googleDriveUrl: getEbookDriveUrl(ebookId) });
+    try {
+      res.json({ ebookId, googleDriveUrl: getEbookDriveUrl(ebookId) });
+    } catch (err) {
+      console.error(`Failed to read Google Drive URL for ${ebookId}:`, err);
+      res.status(500).json({ error: 'Server storage error while reading Google Drive URL.' });
+    }
   });
 
   app.put('/api/admin/ebooks/:ebookId/delivery-link', requireAdmin, (req, res) => {
@@ -491,7 +497,17 @@ async function startServer() {
       const safeUrl = saveEbookDriveUrl(ebookId, rawUrl);
       res.json({ ebookId, googleDriveUrl: safeUrl, saved: true });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid Google Drive URL.' });
+      if (err instanceof GoogleDriveValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      console.error(`Failed to persist Google Drive URL in server vault for ${ebookId}:`, err);
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? `Server storage error: ${err.message}`
+            : 'Server storage error while saving Google Drive URL.',
+      });
     }
   });
 
@@ -501,8 +517,13 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid eBook ID.' });
       return;
     }
-    deleteEbookDriveUrl(ebookId);
-    res.json({ ebookId, deleted: true });
+    try {
+      deleteEbookDriveUrl(ebookId);
+      res.json({ ebookId, deleted: true });
+    } catch (err) {
+      console.error(`Failed to delete Google Drive URL in server vault for ${ebookId}:`, err);
+      res.status(500).json({ error: 'Server storage error while deleting Google Drive URL.' });
+    }
   });
 
   // ---- Entitlement-Gated Buyer Google Drive Access Endpoint ----

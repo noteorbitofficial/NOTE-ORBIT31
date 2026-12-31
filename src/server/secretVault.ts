@@ -1,6 +1,9 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { GoogleDriveValidationError, parseAndValidateGoogleDriveUrl } from '../utils/googleDrive.ts';
+
+export { GoogleDriveValidationError };
 
 export interface EmailVaultConfig {
   provider: 'resend' | 'smtp' | 'gmail_smtp' | 'custom_smtp';
@@ -290,24 +293,7 @@ export function recordVerifiedWebhookEvent(
 }
 
 export function validateGoogleDriveUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error('Please enter a valid Google Drive URL.');
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Google Drive URL must start with https://');
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (host !== 'drive.google.com' && host !== 'docs.google.com') {
-    throw new Error('URL must be hosted on drive.google.com or docs.google.com.');
-  }
-  if (trimmed.length > 600) {
-    throw new Error('Google Drive URL is too long.');
-  }
-  return trimmed;
+  return parseAndValidateGoogleDriveUrl(rawUrl).url;
 }
 
 export function saveEbookDriveUrl(ebookId: string, url: string): string {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -15,17 +15,42 @@ import { authFetch } from '../../lib/firebase';
 import { firestoreRepository } from '../../services/firestoreRepository';
 import { formatInr } from '../../services/paymentAdapter';
 import { Ebook } from '../../types/noteorbit';
+import {
+  formatDriveSaveError,
+  isValidGoogleDriveUrlString,
+  parseAndValidateGoogleDriveUrl,
+} from '../../utils/googleDrive';
 import { compressImageToDataUrl } from '../../utils/imageCompress';
 import { BookCover } from '../shared/BookCover';
 
-function isValidDriveUrl(raw: string): boolean {
+async function syncVaultDeliveryLink(
+  ebookId: string,
+  method: 'PUT' | 'DELETE',
+  googleDriveUrl?: string
+): Promise<{ synced: boolean; warning?: string }> {
   try {
-    const u = new URL(raw.trim());
-    if (u.protocol !== 'https:') return false;
-    const h = u.hostname.toLowerCase();
-    return h === 'drive.google.com' || h === 'docs.google.com';
+    const resp = await authFetch(
+      `/api/admin/ebooks/${encodeURIComponent(ebookId)}/delivery-link`,
+      method === 'PUT'
+        ? { method: 'PUT', body: JSON.stringify({ googleDriveUrl }) }
+        : { method: 'DELETE' }
+    );
+    const contentType = resp.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    if (resp.ok && isJson) {
+      return { synced: true };
+    }
+    // Static hosts (e.g. Netlify SPA rewrite returning HTML 200/404/405) do not run Express.
+    if (!isJson || resp.status === 404 || resp.status === 405) {
+      return { synced: false };
+    }
+    const errBody = (await resp.json().catch(() => ({}))) as { error?: string };
+    return {
+      synced: false,
+      warning: errBody.error || `Server mirror returned HTTP ${resp.status}.`,
+    };
   } catch {
-    return false;
+    return { synced: false };
   }
 }
 
@@ -74,6 +99,10 @@ export const AdminEbooksView: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft'>('all');
   const [editing, setEditing] = useState<Ebook | null>(null);
   const [driveUrlDraft, setDriveUrlDraft] = useState('');
+  const [savedDriveUrl, setSavedDriveUrl] = useState<string | null>(null);
+  const [driveLoadFailed, setDriveLoadFailed] = useState(false);
+  const [driveExplicitlyRemoved, setDriveExplicitlyRemoved] = useState(false);
+  const [removingDriveLink, setRemovingDriveLink] = useState(false);
   const [loadingDriveLink, setLoadingDriveLink] = useState(false);
   const [savingBook, setSavingBook] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -81,14 +110,24 @@ export const AdminEbooksView: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Ebook | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [driveError, setDriveError] = useState('');
+  const [driveNotice, setDriveNotice] = useState('');
+  const editSessionRef = useRef(0);
+  const driveDirtyRef = useRef(false);
 
   const visible = ebooks.filter((b) =>
     filterStatus === 'all' ? true : b.status === filterStatus
   );
 
   const openCreate = () => {
+    editSessionRef.current += 1;
+    driveDirtyRef.current = false;
     setDriveError('');
+    setDriveNotice('');
     setDriveUrlDraft('');
+    setSavedDriveUrl(null);
+    setDriveLoadFailed(false);
+    setDriveExplicitlyRemoved(false);
+    setLoadingDriveLink(false);
     setEditing({
       ...BLANK_EBOOK,
       id: `eb-${Date.now()}`,
@@ -98,24 +137,67 @@ export const AdminEbooksView: React.FC = () => {
   };
 
   const openEdit = async (book: Ebook) => {
+    const sessionId = ++editSessionRef.current;
+    driveDirtyRef.current = false;
     setDriveError('');
+    setDriveNotice('');
     setDriveUrlDraft('');
+    setSavedDriveUrl(null);
+    setDriveLoadFailed(false);
+    setDriveExplicitlyRemoved(false);
     setEditing(book);
-    if (!isAdminAuthenticated) return;
+    if (!isAdminAuthenticated) {
+      if (book.hasDeliveryLink) {
+        setDriveLoadFailed(true);
+        setDriveNotice('Sign in with the verified admin account to view or edit the saved Google Drive URL.');
+      }
+      return;
+    }
     setLoadingDriveLink(true);
     try {
-      const firestoreUrl = await firestoreRepository.getDeliveryLink(book.id).catch(() => null);
-      if (firestoreUrl) {
-        setDriveUrlDraft(firestoreUrl);
-      } else {
-        const resp = await authFetch(`/api/admin/ebooks/${encodeURIComponent(book.id)}/delivery-link`);
-        if (resp.ok) {
-          const data = (await resp.json()) as { googleDriveUrl?: string | null };
-          if (data.googleDriveUrl) setDriveUrlDraft(data.googleDriveUrl);
+      let resolvedUrl: string | null = null;
+      let firestoreFailed = false;
+      try {
+        resolvedUrl = await firestoreRepository.getDeliveryLink(book.id);
+      } catch (err) {
+        firestoreFailed = true;
+        if (editSessionRef.current === sessionId) {
+          setDriveLoadFailed(true);
+          setDriveNotice(
+            `Could not load existing Google Drive URL (${formatDriveSaveError(err)}). Saving other edits will preserve the saved URL.`
+          );
         }
       }
+
+      if (!resolvedUrl) {
+        try {
+          const resp = await authFetch(`/api/admin/ebooks/${encodeURIComponent(book.id)}/delivery-link`);
+          const contentType = resp.headers.get('content-type') || '';
+          if (resp.ok && contentType.includes('application/json')) {
+            const data = (await resp.json()) as { googleDriveUrl?: string | null };
+            if (data.googleDriveUrl) resolvedUrl = data.googleDriveUrl;
+          }
+        } catch {
+          // Ignore unavailable Express endpoint on static hosts
+        }
+      }
+
+      if (editSessionRef.current !== sessionId) return;
+
+      if (resolvedUrl) {
+        setSavedDriveUrl(resolvedUrl);
+        setDriveLoadFailed(false);
+        setDriveNotice('');
+        if (!driveDirtyRef.current) {
+          setDriveUrlDraft(resolvedUrl);
+        }
+      } else if (!firestoreFailed && book.hasDeliveryLink) {
+        setDriveNotice('No Google Drive URL found in the database for this edition. Paste a new link to restore it.');
+      }
     } finally {
-      setLoadingDriveLink(false);
+      if (editSessionRef.current === sessionId) {
+        setLoadingDriveLink(false);
+      }
     }
   };
 
@@ -152,79 +234,120 @@ export const AdminEbooksView: React.FC = () => {
     try {
       await deleteEbook(deleteTarget.id);
       await firestoreRepository.deleteDeliveryLink(deleteTarget.id).catch(() => {});
-      await authFetch(`/api/admin/ebooks/${encodeURIComponent(deleteTarget.id)}/delivery-link`, {
-        method: 'DELETE',
-      }).catch(() => {});
+      await syncVaultDeliveryLink(deleteTarget.id, 'DELETE');
       setDeleteTarget(null);
     } catch (err) {
-      pushToast('Delete failed', err instanceof Error ? err.message : 'Try again', 'error');
+      pushToast('Delete failed', formatDriveSaveError(err, 'Try again'), 'error');
     } finally {
       setDeleting(false);
     }
   };
 
   const handleRemoveDriveUrl = async () => {
-    if (!editing) return;
+    if (!editing || removingDriveLink) return;
     setDriveError('');
-    setDriveUrlDraft('');
-    if (!isAdminAuthenticated) return;
+    setDriveNotice('');
+    const isExisting = ebooks.some((b) => b.id === editing.id);
+
+    if (!savedDriveUrl && !editing.hasDeliveryLink) {
+      driveDirtyRef.current = true;
+      setDriveUrlDraft('');
+      setDriveExplicitlyRemoved(true);
+      return;
+    }
+
+    if (!isAdminAuthenticated) {
+      setDriveError('Admin authentication required to remove a saved Google Drive URL.');
+      return;
+    }
+
+    setRemovingDriveLink(true);
     try {
-      await firestoreRepository.deleteDeliveryLink(editing.id).catch(() => {});
-      await authFetch(`/api/admin/ebooks/${encodeURIComponent(editing.id)}/delivery-link`, {
-        method: 'DELETE',
-      }).catch(() => {});
+      await firestoreRepository.deleteDeliveryLink(editing.id);
+      await syncVaultDeliveryLink(editing.id, 'DELETE');
+      if (isExisting) {
+        await firestoreRepository.updateEbookHasDeliveryLink(editing.id, false);
+      }
+      driveDirtyRef.current = true;
+      setDriveUrlDraft('');
+      setSavedDriveUrl(null);
+      setDriveLoadFailed(false);
+      setDriveExplicitlyRemoved(true);
       setEditing((prev) => (prev ? { ...prev, hasDeliveryLink: false } : prev));
       pushToast('Google Drive link removed', editing.title || undefined, 'info');
-    } catch {
-      pushToast('Could not remove link', 'Check your connection and retry', 'error');
+    } catch (err) {
+      const message = formatDriveSaveError(err, 'Could not remove Google Drive URL.');
+      setDriveError(message);
+      pushToast('Could not remove link', message, 'error');
+    } finally {
+      setRemovingDriveLink(false);
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing || savingBook || uploadingCover) return;
+    if (!editing || savingBook || uploadingCover || removingDriveLink) return;
     setDriveError('');
+    setDriveNotice('');
 
     if (!Number.isInteger(editing.pageCount) || editing.pageCount <= 0) {
       setDriveError('Enter a valid positive whole number for PDF Page Count (e.g. 75).');
       return;
     }
 
+    const isExisting = ebooks.some((b) => b.id === editing.id);
     const trimmedDriveUrl = driveUrlDraft.trim();
-    if (trimmedDriveUrl && !isValidDriveUrl(trimmedDriveUrl)) {
-      setDriveError(
-        'Enter a valid HTTPS Google Drive URL (must start with https://drive.google.com/ or https://docs.google.com/).'
-      );
-      return;
+    let validatedDriveUrl: string | null = null;
+
+    if (trimmedDriveUrl) {
+      try {
+        validatedDriveUrl = parseAndValidateGoogleDriveUrl(trimmedDriveUrl).url;
+      } catch (err) {
+        setDriveError(formatDriveSaveError(err));
+        return;
+      }
     }
 
     setSavingBook(true);
     try {
-      let hasLink = Boolean(trimmedDriveUrl);
-      if (isAdminAuthenticated) {
-        if (trimmedDriveUrl) {
-          // Validate & store securely in server encrypted vault
-          const resp = await authFetch(
-            `/api/admin/ebooks/${encodeURIComponent(editing.id)}/delivery-link`,
-            {
-              method: 'PUT',
-              body: JSON.stringify({ googleDriveUrl: trimmedDriveUrl }),
-            }
+      let hasLink = false;
+      let preservedExistingLink = false;
+
+      if (validatedDriveUrl) {
+        if (!isAdminAuthenticated) {
+          throw new Error(
+            'Admin authentication required: please sign in with your verified administrator account to save the Google Drive URL.'
           );
-          if (!resp.ok) {
-            const err = (await resp.json().catch(() => ({}))) as { error?: string };
-            throw new Error(err.error || 'Failed to save Google Drive URL on server.');
-          }
-          // Permanently persist in admin-only Firestore collection (never public!)
-          await firestoreRepository.saveDeliveryLink(editing.id, trimmedDriveUrl);
-          hasLink = true;
-        } else {
-          await firestoreRepository.deleteDeliveryLink(editing.id).catch(() => {});
-          await authFetch(`/api/admin/ebooks/${encodeURIComponent(editing.id)}/delivery-link`, {
-            method: 'DELETE',
-          }).catch(() => {});
-          hasLink = false;
         }
+        // 1. Permanently persist in private admin-only Firestore collection first (works on all hosts)
+        const persistedUrl = await firestoreRepository.saveDeliveryLink(
+          editing.id,
+          validatedDriveUrl
+        );
+        // 2. Best-effort sync to Express server encrypted vault (no-op on static hosts like Netlify)
+        const vaultSync = await syncVaultDeliveryLink(editing.id, 'PUT', persistedUrl);
+        if (vaultSync.warning) {
+          console.warn('Express vault sync warning:', vaultSync.warning);
+        }
+        setSavedDriveUrl(persistedUrl);
+        setDriveExplicitlyRemoved(false);
+        setDriveLoadFailed(false);
+        hasLink = true;
+      } else if (driveExplicitlyRemoved) {
+        if (isAdminAuthenticated) {
+          await firestoreRepository.deleteDeliveryLink(editing.id);
+          await syncVaultDeliveryLink(editing.id, 'DELETE');
+        }
+        hasLink = false;
+      } else if (
+        isExisting &&
+        (loadingDriveLink || driveLoadFailed || Boolean(savedDriveUrl) || editing.hasDeliveryLink)
+      ) {
+        // Never silently overwrite or delete an existing delivery URL when saving other ebook fields
+        hasLink = Boolean(savedDriveUrl) || Boolean(editing.hasDeliveryLink);
+        preservedExistingLink = hasLink;
+      } else {
+        hasLink = false;
       }
 
       await upsertEbook({
@@ -234,10 +357,20 @@ export const AdminEbooksView: React.FC = () => {
           editing.slug ||
           editing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
       });
+
+      if (preservedExistingLink) {
+        pushToast('Existing Google Drive link preserved', 'Use "Delete URL" to remove it intentionally.', 'info');
+      }
+      editSessionRef.current += 1;
+      driveDirtyRef.current = false;
       setEditing(null);
       setDriveUrlDraft('');
+      setSavedDriveUrl(null);
+      setDriveLoadFailed(false);
+      setDriveExplicitlyRemoved(false);
+      setDriveNotice('');
     } catch (err) {
-      setDriveError(err instanceof Error ? err.message : 'Unable to save Google Drive URL.');
+      setDriveError(formatDriveSaveError(err, 'Unable to save Google Drive URL.'));
     } finally {
       setSavingBook(false);
     }
@@ -550,13 +683,15 @@ export const AdminEbooksView: React.FC = () => {
                     type="url"
                     value={driveUrlDraft}
                     onChange={(e) => {
+                      driveDirtyRef.current = true;
                       setDriveUrlDraft(e.target.value);
+                      setDriveExplicitlyRemoved(false);
                       setDriveError('');
                     }}
                     placeholder="https://drive.google.com/file/d/.../view"
                     className="h-10 flex-1 min-w-[220px] rounded-lg border border-[#E5D4C2] bg-white px-3 font-mono text-xs text-[#1C172B] focus:border-[#1FAA7F] focus:outline-none"
                   />
-                  {driveUrlDraft && isValidDriveUrl(driveUrlDraft) && (
+                  {driveUrlDraft && isValidGoogleDriveUrlString(driveUrlDraft) && (
                     <a
                       href={driveUrlDraft}
                       target="_blank"
@@ -567,17 +702,25 @@ export const AdminEbooksView: React.FC = () => {
                       <span>Test</span>
                     </a>
                   )}
-                  {driveUrlDraft && (
+                  {(driveUrlDraft || savedDriveUrl) && (
                     <button
                       type="button"
+                      disabled={removingDriveLink}
                       onClick={handleRemoveDriveUrl}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete URL</span>
+                      {removingDriveLink ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>{removingDriveLink ? 'Removing…' : 'Delete URL'}</span>
                     </button>
                   )}
                 </div>
+                {driveNotice && !driveError && (
+                  <p className="text-xs font-medium text-amber-700">{driveNotice}</p>
+                )}
                 {driveError && (
                   <p className="text-xs font-semibold text-rose-700">{driveError}</p>
                 )}
