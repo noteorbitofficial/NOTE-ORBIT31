@@ -40,7 +40,9 @@ export const EbookCard: React.FC<EbookCardProps> = ({ ebook, onEmeraldSurface = 
         <div>
           <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#787085]">
             <span className="truncate">{category?.shortName ?? 'Editorial'}</span>
-            <span className="shrink-0 tabular-nums">{ebook.pageCount} pp</span>
+            {ebook.pageCount > 0 && (
+              <span className="shrink-0 tabular-nums">{ebook.pageCount} Pages</span>
+            )}
           </div>
 
           <button

@@ -92,7 +92,7 @@ export const HomePage: React.FC = () => {
     }
     setNewsletterDone(true);
     setNewsletterEmail('');
-    pushToast('Subscribed (Demo Mode)', 'Newsletter integration connects in Phase 5', 'success');
+    pushToast('Subscribed', 'You are subscribed to new release updates.', 'success');
   };
 
   return (
@@ -486,7 +486,7 @@ export const HomePage: React.FC = () => {
                 {newsletterDone ? (
                   <div className="mt-5 flex items-center gap-2 rounded-xl bg-[#E2F6EF] px-4 py-3 text-sm font-medium text-[#156E52]">
                     <Check className="h-4 w-4" />
-                    <span>Subscribed in demo preview.</span>
+                    <span>You are subscribed to release updates.</span>
                   </div>
                 ) : (
                   <form onSubmit={handleNewsletterSubmit} className="mt-5 flex flex-col gap-2.5 sm:flex-row">

@@ -121,7 +121,7 @@ export const ProductDetailPage: React.FC = () => {
               <div>
                 <p className="text-xs text-[#787085]">Length</p>
                 <p className="mt-0.5 font-mono font-semibold tabular-nums text-[#1C172B]">
-                  {ebook.pageCount} pages
+                  {ebook.pageCount > 0 ? `${ebook.pageCount} Pages` : '—'}
                 </p>
               </div>
               <div>
@@ -253,7 +253,9 @@ export const ProductDetailPage: React.FC = () => {
 
             <div className="mt-8 flex items-center justify-between border-t border-[#E5D4C2] pt-4">
               <span className="text-xs text-[#787085]">
-                End of free sample · Full edition has {ebook.pageCount} pages.
+                {ebook.pageCount > 0
+                  ? `End of free sample · Full edition has ${ebook.pageCount} Pages.`
+                  : 'End of free sample.'}
               </span>
               <button
                 type="button"

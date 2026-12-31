@@ -42,7 +42,7 @@ const BLANK_EBOOK: Ebook = {
   pdfFileName: 'google-drive-edition',
   pdfSizeMb: 0,
   hasDeliveryLink: false,
-  pageCount: 180,
+  pageCount: 0,
   editionYear: 2026,
   format: 'Google Drive Digital PDF',
   language: 'English',
@@ -184,6 +184,11 @@ export const AdminEbooksView: React.FC = () => {
     e.preventDefault();
     if (!editing || savingBook || uploadingCover) return;
     setDriveError('');
+
+    if (!Number.isInteger(editing.pageCount) || editing.pageCount <= 0) {
+      setDriveError('Enter a valid positive whole number for PDF Page Count (e.g. 75).');
+      return;
+    }
 
     const trimmedDriveUrl = driveUrlDraft.trim();
     if (trimmedDriveUrl && !isValidDriveUrl(trimmedDriveUrl)) {
@@ -445,6 +450,31 @@ export const AdminEbooksView: React.FC = () => {
                       discountPriceInr: e.target.value ? Number(e.target.value) : null,
                     })
                   }
+                  className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-sm font-normal text-[#1C172B]"
+                />
+              </label>
+              <label className="text-xs font-semibold text-[#554E63] sm:col-span-2">
+                PDF Page Count
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
+                  placeholder="e.g. 75"
+                  value={editing.pageCount > 0 ? editing.pageCount : ''}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setEditing({ ...editing, pageCount: 0 });
+                      return;
+                    }
+                    const parsed = Math.floor(Number(raw));
+                    setEditing({
+                      ...editing,
+                      pageCount: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+                    });
+                  }}
                   className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-sm font-normal text-[#1C172B]"
                 />
               </label>

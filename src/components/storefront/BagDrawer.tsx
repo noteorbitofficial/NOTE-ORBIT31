@@ -93,7 +93,7 @@ export const BagDrawer: React.FC = () => {
                         <p className="truncate text-sm font-bold text-[#1C172B]">{book.title}</p>
                         <p className="text-xs text-[#554E63]">{book.author}</p>
                         <p className="mt-1 text-[11px] text-[#787085]">
-                          {book.format} · {book.pageCount} pp
+                          {book.format}{book.pageCount > 0 ? ` · ${book.pageCount} Pages` : ''}
                         </p>
                       </div>
                       <div className="flex items-center justify-between pt-2">

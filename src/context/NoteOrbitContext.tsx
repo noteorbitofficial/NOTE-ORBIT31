@@ -175,61 +175,112 @@ const isAdminPath = (pathname: string): boolean => {
   return normalized === '/admin' || normalized.startsWith('/admin/');
 };
 
+const ALLOWED_CUSTOMER_PAGES: CustomerPage[] = [
+  'home',
+  'shop',
+  'categories',
+  'product',
+  'cart',
+  'checkout',
+  'confirmation',
+  'account',
+  'about',
+  'policies',
+];
+
+const ALLOWED_ACCOUNT_TABS = ['purchases', 'library', 'orders', 'downloads', 'profile'] as const;
+type AccountTab = (typeof ALLOWED_ACCOUNT_TABS)[number];
+
+const ALLOWED_ADMIN_SECTIONS: AdminSection[] = [
+  'dashboard',
+  'categories',
+  'ebooks',
+  'orders',
+  'customers',
+  'coupons',
+  'popups',
+  'gateways',
+  'qr_payments',
+  'email',
+  'email_history',
+  'website',
+  'ai_tools',
+];
+
+function parseRouteFromLocation() {
+  const admin = isAdminPath(window.location.pathname);
+  let page: CustomerPage = 'home';
+  let ebookId: string | null = null;
+  let categoryId = 'all';
+  let orderId: string | null = null;
+  let tab: AccountTab = 'purchases';
+  let section: AdminSection = 'dashboard';
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawPage = params.get('page');
+    if (rawPage && ALLOWED_CUSTOMER_PAGES.includes(rawPage as CustomerPage)) {
+      page = rawPage as CustomerPage;
+    }
+    ebookId = params.get('ebookId') || null;
+    categoryId = params.get('categoryId') || 'all';
+    orderId = params.get('orderId') || null;
+    const rawTab = params.get('tab');
+    if (rawTab && (ALLOWED_ACCOUNT_TABS as readonly string[]).includes(rawTab)) {
+      tab = rawTab as AccountTab;
+    }
+    const rawSection = params.get('section');
+    if (rawSection && ALLOWED_ADMIN_SECTIONS.includes(rawSection as AdminSection)) {
+      section = rawSection as AdminSection;
+    }
+  } catch {
+    // ignore URL parse error
+  }
+
+  return { admin, page, ebookId, categoryId, orderId, tab, section };
+}
+
+function buildCustomerUrl(
+  page: CustomerPage,
+  opts?: {
+    ebookId?: string | null;
+    categoryId?: string;
+    orderId?: string | null;
+    accountTab?: AccountTab;
+  }
+): string {
+  const params = new URLSearchParams();
+  if (page !== 'home') params.set('page', page);
+  if (page === 'product' && opts?.ebookId) params.set('ebookId', opts.ebookId);
+  if (page === 'shop' && opts?.categoryId && opts.categoryId !== 'all') {
+    params.set('categoryId', opts.categoryId);
+  }
+  if (page === 'confirmation' && opts?.orderId) params.set('orderId', opts.orderId);
+  if (page === 'account' && opts?.accountTab && opts.accountTab !== 'purchases') {
+    params.set('tab', opts.accountTab);
+  }
+  const qs = params.toString();
+  return qs ? `/?${qs}` : '/';
+}
+
+function buildAdminUrl(section: AdminSection): string {
+  return section === 'dashboard' ? '/admin' : `/admin?section=${encodeURIComponent(section)}`;
+}
+
 const NoteOrbitContext = createContext<NoteOrbitContextValue | null>(null);
 
 export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
-    isAdminPath(window.location.pathname)
-  );
-  const [customerPage, setCustomerPage] = useState<CustomerPage>(() => {
-    try {
-      const page = new URLSearchParams(window.location.search).get('page');
-      const allowed: CustomerPage[] = [
-        'home',
-        'shop',
-        'categories',
-        'product',
-        'cart',
-        'checkout',
-        'confirmation',
-        'account',
-        'about',
-        'policies',
-      ];
-      if (page && allowed.includes(page as CustomerPage)) {
-        return page as CustomerPage;
-      }
-    } catch {
-      // ignore URL parse error
-    }
-    return 'home';
-  });
-  const [selectedEbookId, setSelectedEbookId] = useState<string | null>(null);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const initialRoute = useMemo(() => parseRouteFromLocation(), []);
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(initialRoute.admin);
+  const [customerPage, setCustomerPage] = useState<CustomerPage>(initialRoute.page);
+  const [selectedEbookId, setSelectedEbookId] = useState<string | null>(initialRoute.ebookId);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(initialRoute.categoryId);
   const [catalogCollectionFilter, setCatalogCollectionFilter] = useState<
     'all' | 'featured' | 'best-selling' | 'recommended' | 'offers'
   >('all');
-  const [activeOrderId, setActiveOrderId] = useState<string | null>(() => {
-    try {
-      return new URLSearchParams(window.location.search).get('orderId');
-    } catch {
-      return null;
-    }
-  });
-  const [accountTab, setAccountTab] = useState<
-    'purchases' | 'library' | 'orders' | 'downloads' | 'profile'
-  >(() => {
-    try {
-      const tab = new URLSearchParams(window.location.search).get('tab');
-      if (tab === 'purchases' || tab === 'library' || tab === 'orders' || tab === 'downloads' || tab === 'profile') {
-        return tab;
-      }
-    } catch {
-      // ignore URL parse error
-    }
-    return 'purchases';
-  });
-  const [adminSection, setAdminSection] = useState<AdminSection>('dashboard');
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(initialRoute.orderId);
+  const [accountTab, setAccountTabState] = useState<AccountTab>(initialRoute.tab);
+  const [adminSection, setAdminSectionState] = useState<AdminSection>(initialRoute.section);
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -240,6 +291,8 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [catalogInitialized, setCatalogInitialized] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const syncTimerRef = useRef<number | null>(null);
+  const liveSnapshotActiveRef = useRef(false);
+  const fetchEpochRef = useRef(0);
 
   // Domain State: NEVER hydrate catalog/categories/settings from stale localStorage!
   // Only the customer shopping cart uses localStorage. Firestore is the single source of truth.
@@ -313,11 +366,13 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // Startup Firestore connectivity probe + authoritative public catalog fetch
   useEffect(() => {
     let active = true;
+    const reqEpoch = ++fetchEpochRef.current;
     (async () => {
       await testFirestoreConnection();
       try {
         const pub = await firestoreRepository.fetchPublicCatalog();
-        if (!active) return;
+        // Guard against race conditions: never overwrite newer live snapshots or admin fetches
+        if (!active || liveSnapshotActiveRef.current || reqEpoch < fetchEpochRef.current) return;
         if (pub.initialized) {
           setCatalogInitialized(true);
           setCloudSynced(true);
@@ -344,6 +399,8 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // - Admin (isAdminAuthenticated): live full workspace across ALL 15 collections (drafts, disabled, orders, customers, logs, etc.).
   useEffect(() => {
     if (isAdminAuthenticated) {
+      liveSnapshotActiveRef.current = true;
+      fetchEpochRef.current += 1;
       const unsubscribe = firestoreRepository.subscribeAdminWorkspace({
         onCategories: (items) => {
           setCategories(items);
@@ -374,11 +431,16 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setSyncStatus('error');
         },
       });
-      return unsubscribe;
+      return () => {
+        liveSnapshotActiveRef.current = false;
+        unsubscribe();
+      };
     }
 
     if (!catalogInitialized) return;
 
+    liveSnapshotActiveRef.current = true;
+    fetchEpochRef.current += 1;
     const unsubscribe = firestoreRepository.subscribePublicCatalog({
       onCategories: (items) => {
         setCategories(items);
@@ -397,7 +459,10 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setSyncStatus('error');
       },
     });
-    return unsubscribe;
+    return () => {
+      liveSnapshotActiveRef.current = false;
+      unsubscribe();
+    };
   }, [isAdminAuthenticated, catalogInitialized]);
 
   // Firebase Auth listener + scoped data fetch
@@ -468,13 +533,47 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return unsubscribe;
   }, []);
 
-  // Listen for browser back/forward
+  // Sync complete route state from window.location on browser Back/Forward AND bfcache restore
   useEffect(() => {
-    const onPop = () => {
-      setIsAdminRoute(isAdminPath(window.location.pathname));
+    const syncFromUrl = () => {
+      const parsed = parseRouteFromLocation();
+      setIsAdminRoute(parsed.admin);
+      setCustomerPage(parsed.page);
+      setSelectedEbookId(parsed.ebookId);
+      setSelectedCategoryId(parsed.categoryId);
+      setActiveOrderId(parsed.orderId);
+      setAccountTabState(parsed.tab);
+      setAdminSectionState(parsed.section);
     };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        syncFromUrl();
+      }
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
+
+  const setAccountTab = useCallback((tab: AccountTab) => {
+    setAccountTabState(tab);
+    if (!isAdminPath(window.location.pathname)) {
+      const nextUrl = buildCustomerUrl('account', { accountTab: tab });
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
+  }, []);
+
+  const setAdminSection = useCallback((section: AdminSection) => {
+    setAdminSectionState(section);
+    const nextUrl = buildAdminUrl(section);
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.pushState({}, '', nextUrl);
+    }
   }, []);
 
   const navigateCustomer = useCallback(
@@ -485,36 +584,52 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         categoryId?: string;
         scrollToCatalog?: boolean;
         orderId?: string;
-        accountTab?: 'purchases' | 'library' | 'orders' | 'downloads' | 'profile';
+        accountTab?: AccountTab;
       }
     ) => {
-      if (isAdminRoute) {
-        window.history.pushState({}, '', '/');
-        setIsAdminRoute(false);
+      const nextEbookId = options?.ebookId !== undefined ? options.ebookId : selectedEbookId;
+      const nextCategoryId = options?.categoryId !== undefined ? options.categoryId : selectedCategoryId;
+      const nextOrderId = options?.orderId !== undefined ? options.orderId : activeOrderId;
+      const nextTab = options?.accountTab !== undefined ? options.accountTab : accountTab;
+
+      const nextUrl = buildCustomerUrl(page, {
+        ebookId: nextEbookId,
+        categoryId: nextCategoryId,
+        orderId: nextOrderId,
+        accountTab: nextTab,
+      });
+
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.pushState({}, '', nextUrl);
       }
-      if (options?.ebookId) setSelectedEbookId(options.ebookId);
-      if (options?.categoryId) setSelectedCategoryId(options.categoryId);
-      if (options?.orderId) setActiveOrderId(options.orderId);
-      if (options?.accountTab) setAccountTab(options.accountTab);
+
+      if (isAdminRoute) setIsAdminRoute(false);
+      if (options?.ebookId !== undefined) setSelectedEbookId(options.ebookId);
+      if (options?.categoryId !== undefined) setSelectedCategoryId(options.categoryId);
+      if (options?.orderId !== undefined) setActiveOrderId(options.orderId);
+      if (options?.accountTab !== undefined) setAccountTabState(options.accountTab);
       setCustomerPage(page);
+
       if (options?.scrollToCatalog && page === 'home') {
         window.setTimeout(() => {
           document.getElementById('digital-catalog')?.scrollIntoView({ behavior: 'smooth' });
         }, 60);
       } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
-    [isAdminRoute]
+    [accountTab, activeOrderId, isAdminRoute, selectedCategoryId, selectedEbookId]
   );
 
   const navigateAdmin = useCallback((section?: AdminSection) => {
-    if (!isAdminPath(window.location.pathname)) {
-      window.history.pushState({}, '', '/admin');
+    const targetSection = section ?? 'dashboard';
+    const nextUrl = buildAdminUrl(targetSection);
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.pushState({}, '', nextUrl);
     }
     setIsAdminRoute(true);
-    if (section) setAdminSection(section);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setAdminSectionState(targetSection);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
   const signInWithGoogleAccount = useCallback(async () => {
@@ -542,6 +657,7 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [pushToast]);
 
   const refreshFromDatabase = useCallback(async () => {
+    const reqEpoch = ++fetchEpochRef.current;
     setSyncStatus('saving');
     try {
       storageAdapter.clearLegacyCatalogCache();
@@ -550,6 +666,7 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           firestoreRepository.fetchAdminWorkspace(),
           firestoreRepository.fetchPublicCatalog(),
         ]);
+        if (reqEpoch < fetchEpochRef.current) return;
         if (pub.initialized) {
           setCatalogInitialized(true);
           setCloudSynced(true);
@@ -571,6 +688,7 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setAiHistory(adminData.aiHistory);
       } else {
         const pub = await firestoreRepository.fetchPublicCatalog();
+        if (reqEpoch < fetchEpochRef.current) return;
         if (pub.initialized) {
           setCatalogInitialized(true);
           setCloudSynced(true);
@@ -590,6 +708,7 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setSyncStatus((prev) => (prev === 'saved' ? 'idle' : prev));
       }, 3000);
     } catch (error) {
+      if (reqEpoch < fetchEpochRef.current) return;
       setSyncStatus('error');
       pushToast(
         'Refresh failed',

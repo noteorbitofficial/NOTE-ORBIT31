@@ -766,7 +766,7 @@ async function startServer() {
     const distDir = path.resolve(process.cwd(), 'dist');
     const indexHtmlPath = path.join(distDir, 'index.html');
     const sendSpaIndex = (_req: express.Request, res: express.Response) => {
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.status(200).sendFile(indexHtmlPath);
     };
 
@@ -774,6 +774,20 @@ async function startServer() {
       express.static(distDir, {
         index: false,
         redirect: false,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.endsWith('/version.json')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (normalized.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          } else if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          }
+        },
       })
     );
     // Explicit Admin Panel SPA routes (/admin, /admin/, /admin/*)

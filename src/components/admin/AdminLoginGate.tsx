@@ -8,7 +8,6 @@ import {
   LogOut,
   Mail,
   ShieldAlert,
-  ShieldCheck,
 } from 'lucide-react';
 import { useNoteOrbit } from '../../context/NoteOrbitContext';
 import {
@@ -109,9 +108,6 @@ export const AdminLoginGate: React.FC = () => {
         <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-[#1C172B]">
           Admin Login
         </h1>
-        <p className="mt-1.5 text-sm text-[#554E63]">
-          Sign in to access the NoteOrbit operations dashboard for catalog management, payment gateways, orders, email delivery, and settings.
-        </p>
 
         {!authReady ? (
           <div className="mt-6 flex items-center justify-center gap-2 rounded-xl border border-[#E5D4C2] bg-[#FAF6F0] py-6 text-sm text-[#554E63]">
@@ -130,8 +126,7 @@ export const AdminLoginGate: React.FC = () => {
                   {!firebaseUser.emailVerified ? ' (email not verified)' : ''}.
                 </p>
                 <p>
-                  Sign in with the verified admin account{' '}
-                  <span className="font-mono font-semibold">{INITIAL_ADMIN_EMAIL}</span> to open the dashboard.
+                  Sign in with the verified administrator account to open the dashboard.
                 </p>
               </div>
             </div>
@@ -147,14 +142,6 @@ export const AdminLoginGate: React.FC = () => {
           </div>
         ) : (
           <div className="mt-6 space-y-5">
-            <div className="flex items-start gap-2 rounded-xl border border-[#9CDAC3] bg-[#E2F6EF]/60 p-3 text-xs text-[#1C172B]">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#18916C]" />
-              <p>
-                Protected by Firebase Authentication and backend role verification. Authorized admin:{' '}
-                <span className="font-mono font-semibold">{INITIAL_ADMIN_EMAIL}</span>.
-              </p>
-            </div>
-
             {errorMsg && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
                 {errorMsg}
@@ -203,7 +190,7 @@ export const AdminLoginGate: React.FC = () => {
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="noteorbit.official@gmail.com"
+                    placeholder="Enter your email address"
                     className="h-11 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] pr-3 pl-9 text-sm font-normal text-[#1C172B] focus:border-[#5D4B8A] focus:bg-white focus:outline-none"
                   />
                 </div>

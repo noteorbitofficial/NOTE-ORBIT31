@@ -65,7 +65,7 @@ export const CartPage: React.FC = () => {
                       <h2 className="text-base font-bold text-[#1C172B]">{book.title}</h2>
                       <p className="text-sm text-[#554E63]">{book.author}</p>
                       <p className="mt-1 text-xs text-[#787085]">
-                        {book.format} · {book.pageCount} pages
+                        {book.format}{book.pageCount > 0 ? ` · ${book.pageCount} Pages` : ''}
                       </p>
                     </div>
                     <div className="flex items-center justify-between">
@@ -231,7 +231,7 @@ export const CheckoutPage: React.FC = () => {
       return;
     }
 
-    placePendingOrder({
+    const created = placePendingOrder({
       customerName: name,
       customerEmail: email,
       customerPhone: phone,
@@ -245,11 +245,11 @@ export const CheckoutPage: React.FC = () => {
       transactionRef:
         activeOption.type === 'upi_qr'
           ? utrInput.trim()
-          : `DEMO-${activeOption.logoBadge}-${Math.floor(100000 + Math.random() * 899999)}`,
+          : `ORD-${activeOption.logoBadge}-${Math.floor(100000 + Math.random() * 899999)}`,
       couponCode: appliedCouponCode,
       discountInr,
     });
-    navigateCustomer('confirmation');
+    navigateCustomer('confirmation', { orderId: created.id });
   };
 
   if (items.length === 0) {
@@ -286,12 +286,12 @@ export const CheckoutPage: React.FC = () => {
           <div>
             <h1 className="text-3xl font-extrabold text-[#1C172B]">Secure Checkout</h1>
             <p className="mt-1 text-sm text-[#554E63]">
-              Payment options below load dynamically from Admin → Payment Gateways.
+              Choose your preferred secure payment method below.
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
             <AlertTriangle className="h-3.5 w-3.5" />
-            <span>Pending Verification Flow · Webhook Secrets Required for Live Charges</span>
+            <span>Pending Verification</span>
           </span>
         </div>
 
@@ -401,7 +401,7 @@ export const CheckoutPage: React.FC = () => {
 
               {paymentOptions.length === 0 ? (
                 <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-                  No payment gateways are currently enabled and configured. Enable a provider in Admin → Payment Gateways.
+                  No payment methods are currently available. Please try again shortly or contact support.
                 </div>
               ) : (
                 <div className="mt-4 space-y-3">
@@ -439,11 +439,6 @@ export const CheckoutPage: React.FC = () => {
                             {option.isDefault && (
                               <span className="text-[11px] font-semibold text-[#1FAA7F]">
                                 · Default
-                              </span>
-                            )}
-                            {option.mode && (
-                              <span className="text-[11px] text-[#787085]">
-                                · {option.mode === 'sandbox' ? 'Sandbox' : 'Production'}
                               </span>
                             )}
                           </div>
@@ -529,7 +524,7 @@ export const CheckoutPage: React.FC = () => {
               <div className="mt-5 flex items-start gap-2.5 rounded-xl bg-[#FAF6F0] p-3.5 text-xs text-[#554E63]">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#5D4B8A]" />
                 <p>
-                  Security note: Clicking submit creates a <strong>Pending Verification</strong> order record only. NoteOrbit never auto-marks payments successful from the browser—webhook or admin reconciliation is required in production.
+                  Your order will be created with status <strong>Pending Verification</strong>. Your eBook access link will be unlocked once your payment has been verified.
                 </p>
               </div>
             </div>
@@ -596,7 +591,7 @@ export const CheckoutPage: React.FC = () => {
                 <span>
                   {activeOption?.type === 'upi_qr'
                     ? 'Submit UTR for Verification'
-                    : `Place Demo Order (${formatInr(finalTotal)})`}
+                    : `Place Order (${formatInr(finalTotal)})`}
                 </span>
               </button>
             </div>
@@ -613,7 +608,6 @@ export const OrderConfirmationPage: React.FC = () => {
     ebooks,
     activeOrderId,
     navigateCustomer,
-    navigateAdmin,
     getPurchasedEbookUrl,
     websiteSettings,
   } = useNoteOrbit();
@@ -819,7 +813,7 @@ export const OrderConfirmationPage: React.FC = () => {
             </div>
             <div>
               <p className="text-xs font-bold tracking-wider text-amber-700 uppercase">
-                Pending Verification · Demo Mode
+                Pending Verification
               </p>
               <h1 className="text-2xl font-extrabold text-[#1C172B]">
                 Order Submitted ({order.orderRef})
@@ -828,7 +822,7 @@ export const OrderConfirmationPage: React.FC = () => {
           </div>
 
           <p className="mt-4 text-sm leading-relaxed text-[#554E63]">
-            Your order has been logged with status <strong>Pending Verification</strong>. No real payment has been charged, and your eBook access link is not unlocked automatically until a verified payment webhook or administrator confirms the transaction.
+            Your payment is currently under verification. Your order will be confirmed once the payment has been successfully verified. Please check back shortly.
           </p>
 
           <dl className="mt-6 grid grid-cols-2 gap-4 rounded-xl border border-[#E5D4C2] bg-[#FAF6F0] p-4 text-sm">
@@ -861,13 +855,6 @@ export const OrderConfirmationPage: React.FC = () => {
               className="flex-1 rounded-lg bg-[#5D4B8A] px-5 py-3 text-sm font-semibold text-white hover:bg-[#4E3D7A]"
             >
               View in My Orders
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateAdmin('orders')}
-              className="flex-1 rounded-lg border border-[#E5D4C2] bg-white px-5 py-3 text-sm font-semibold text-[#1C172B] hover:border-[#5D4B8A]"
-            >
-              Review in Admin Console
             </button>
           </div>
         </div>
