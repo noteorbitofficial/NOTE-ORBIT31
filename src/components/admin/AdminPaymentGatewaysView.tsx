@@ -96,6 +96,9 @@ export const AdminPaymentGatewaysView: React.FC = () => {
   const [webhookSecretDraft, setWebhookSecretDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [applyingEventId, setApplyingEventId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PaymentGateway | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [vaultStatuses, setVaultStatuses] = useState<Record<string, GatewayVaultStatus>>({});
   const [webhooksConfigured, setWebhooksConfigured] = useState<Record<string, boolean>>({});
   const [webhookEvents, setWebhookEvents] = useState<VerifiedWebhookEvent[]>([]);
@@ -201,7 +204,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
         isConfigured: Boolean(editing.apiBaseUrl && editing.apiEndpoint && editing.webhookUrl),
         hasSecretStored: hasSecret,
       };
-      upsertGateway(updated);
+      await upsertGateway(updated);
       setApiKeyDraft('');
       setSecretDraft('');
       setWebhookSecretDraft('');
@@ -242,6 +245,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
   };
 
   const handleApplyWebhookEvent = async (ev: VerifiedWebhookEvent) => {
+    if (applyingEventId) return;
     const matchedOrder = orders.find(
       (o) =>
         (ev.orderRef && o.orderRef === ev.orderRef) ||
@@ -261,11 +265,31 @@ export const AdminPaymentGatewaysView: React.FC = () => {
     }
     const nextStatus =
       ev.status === 'verified' ? 'verified' : ev.status === 'refunded' ? 'refunded' : 'failed';
-    reconcileOrderPayment(matchedOrder.id, nextStatus, ev.providerPaymentId || ev.providerOrderId);
-    await authFetch(`/api/admin/webhooks/events/${encodeURIComponent(ev.id)}/applied`, {
-      method: 'POST',
-    }).catch(() => {});
-    await loadServerState();
+    setApplyingEventId(ev.id);
+    try {
+      await reconcileOrderPayment(matchedOrder.id, nextStatus, ev.providerPaymentId || ev.providerOrderId);
+      await authFetch(`/api/admin/webhooks/events/${encodeURIComponent(ev.id)}/applied`, {
+        method: 'POST',
+      }).catch(() => {});
+      await loadServerState();
+    } catch (err) {
+      pushToast('Webhook reconciliation failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setApplyingEventId(null);
+    }
+  };
+
+  const handleConfirmDeleteGateway = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteGateway(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err) {
+      pushToast('Delete failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const gwTxns = viewingTxnGateway
@@ -330,7 +354,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                     <button
                       type="button"
                       disabled={idx === 0}
-                      onClick={() => moveGatewayOrder(gw.id, 'up')}
+                      onClick={() => void moveGatewayOrder(gw.id, 'up').catch(() => {})}
                       className="rounded p-1 text-[#554E63] hover:bg-[#EDE9F6] disabled:opacity-30"
                       aria-label={`Move ${gw.displayName} up`}
                     >
@@ -339,7 +363,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                     <button
                       type="button"
                       disabled={idx === sortedGateways.length - 1}
-                      onClick={() => moveGatewayOrder(gw.id, 'down')}
+                      onClick={() => void moveGatewayOrder(gw.id, 'down').catch(() => {})}
                       className="rounded p-1 text-[#554E63] hover:bg-[#EDE9F6] disabled:opacity-30"
                       aria-label={`Move ${gw.displayName} down`}
                     >
@@ -369,7 +393,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                 <td className="px-4 py-3">
                   <button
                     type="button"
-                    onClick={() => toggleGatewayEnabled(gw.id)}
+                    onClick={() => void toggleGatewayEnabled(gw.id).catch(() => {})}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
                       gw.enabled
                         ? 'bg-[#E2F6EF] text-[#156E52]'
@@ -404,7 +428,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                     {!gw.isDefault && gw.enabled && (
                       <button
                         type="button"
-                        onClick={() => setDefaultGateway(gw.id)}
+                        onClick={() => void setDefaultGateway(gw.id).catch(() => {})}
                         className="rounded-md px-2 py-1 text-[11px] font-semibold text-[#5D4B8A] hover:bg-[#EDE9F6]"
                         title="Set as default checkout gateway"
                       >
@@ -438,7 +462,7 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                     {gw.providerType === 'custom' && (
                       <button
                         type="button"
-                        onClick={() => deleteGateway(gw.id)}
+                        onClick={() => setDeleteTarget(gw)}
                         className="rounded-md p-1.5 text-rose-600 hover:bg-rose-50"
                         aria-label={`Delete ${gw.displayName}`}
                       >
@@ -510,10 +534,12 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                     ) : (
                       <button
                         type="button"
+                        disabled={applyingEventId === ev.id}
                         onClick={() => handleApplyWebhookEvent(ev)}
-                        className="rounded-md bg-[#1FAA7F] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#18916C]"
+                        className="inline-flex items-center gap-1 rounded-md bg-[#1FAA7F] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#18916C] disabled:opacity-60"
                       >
-                        Apply to Order
+                        {applyingEventId === ev.id && <Loader2 className="h-3 w-3 animate-spin" />}
+                        <span>{applyingEventId === ev.id ? 'Applying…' : 'Apply to Order'}</span>
                       </button>
                     )}
                   </td>
@@ -983,6 +1009,38 @@ export const AdminPaymentGatewaysView: React.FC = () => {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Delete Gateway Confirmation */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-[#1C172B]/55" onClick={() => !deleting && setDeleteTarget(null)} />
+          <div className="relative w-full max-w-sm rounded-2xl border border-[#E5D4C2] bg-white p-6 shadow-2xl">
+            <h2 className="text-lg font-extrabold text-[#1C172B]">Delete Gateway?</h2>
+            <p className="mt-2 text-xs text-[#554E63]">
+              Permanently delete custom gateway <strong>{deleteTarget.displayName}</strong>? Existing transaction logs will remain intact.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-[#E5D4C2] px-4 py-2 text-xs font-semibold text-[#1C172B] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDeleteGateway}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{deleting ? 'Deleting…' : 'Delete'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

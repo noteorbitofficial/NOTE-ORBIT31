@@ -14,8 +14,21 @@ import { formatInr } from '../../services/paymentAdapter';
 import { CustomerUser, Order, OrderPaymentStatus } from '../../types/noteorbit';
 
 export const AdminCustomersView: React.FC = () => {
-  const { customers, ebooks, toggleCustomerStatus } = useNoteOrbit();
+  const { customers, ebooks, toggleCustomerStatus, pushToast } = useNoteOrbit();
   const [selected, setSelected] = useState<CustomerUser | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  const handleToggleStatus = async (customerId: string) => {
+    if (togglingId) return;
+    setTogglingId(customerId);
+    try {
+      await toggleCustomerStatus(customerId);
+    } catch (err) {
+      pushToast('Status update failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -57,12 +70,13 @@ export const AdminCustomersView: React.FC = () => {
                 <td className="px-4 py-3.5">
                   <button
                     type="button"
-                    onClick={() => toggleCustomerStatus(c.id)}
-                    className={`text-xs font-semibold capitalize ${
+                    disabled={togglingId === c.id}
+                    onClick={() => handleToggleStatus(c.id)}
+                    className={`text-xs font-semibold capitalize disabled:opacity-50 ${
                       c.status === 'active' ? 'text-[#1FAA7F]' : 'text-rose-700'
                     }`}
                   >
-                    {c.status}
+                    {togglingId === c.id ? 'Saving…' : c.status}
                   </button>
                 </td>
                 <td className="px-5 py-3.5 text-right">
@@ -117,12 +131,26 @@ export const AdminCustomersView: React.FC = () => {
 };
 
 export const AdminOrdersView: React.FC = () => {
-  const { orders, reconcileOrderPayment, resendOrderConfirmationEmail } = useNoteOrbit();
+  const { orders, reconcileOrderPayment, resendOrderConfirmationEmail, pushToast } = useNoteOrbit();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [refInput, setRefInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | OrderPaymentStatus>('all');
   const [resendingOrderId, setResendingOrderId] = useState<string | null>(null);
+  const [reconcilingStatus, setReconcilingStatus] = useState<OrderPaymentStatus | null>(null);
+
+  const handleReconcileModal = async (orderId: string, status: OrderPaymentStatus) => {
+    if (reconcilingStatus) return;
+    setReconcilingStatus(status);
+    try {
+      await reconcileOrderPayment(orderId, status, refInput);
+      setSelectedOrder(null);
+    } catch (err) {
+      pushToast('Reconciliation failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setReconcilingStatus(null);
+    }
+  };
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -374,35 +402,39 @@ export const AdminOrdersView: React.FC = () => {
             <div className="mt-5 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  reconcileOrderPayment(currentModalOrder.id, 'verified', refInput);
-                  setSelectedOrder(null);
-                }}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1FAA7F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#18916C]"
+                disabled={Boolean(reconcilingStatus)}
+                onClick={() => handleReconcileModal(currentModalOrder.id, 'verified')}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1FAA7F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#18916C] disabled:opacity-60"
               >
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Verify Payment &amp; Deliver</span>
+                {reconcilingStatus === 'verified' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                <span>
+                  {reconcilingStatus === 'verified' ? 'Verifying…' : 'Verify Payment & Deliver'}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  reconcileOrderPayment(currentModalOrder.id, 'failed', refInput);
-                  setSelectedOrder(null);
-                }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700"
+                disabled={Boolean(reconcilingStatus)}
+                onClick={() => handleReconcileModal(currentModalOrder.id, 'failed')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 disabled:opacity-60"
               >
-                <XCircle className="h-4 w-4" />
-                <span>Mark Failed</span>
+                {reconcilingStatus === 'failed' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <XCircle className="h-4 w-4" />
+                )}
+                <span>{reconcilingStatus === 'failed' ? 'Saving…' : 'Mark Failed'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  reconcileOrderPayment(currentModalOrder.id, 'refunded', refInput);
-                  setSelectedOrder(null);
-                }}
-                className="rounded-lg border border-[#E5D4C2] px-4 py-2.5 text-xs font-semibold text-[#1C172B]"
+                disabled={Boolean(reconcilingStatus)}
+                onClick={() => handleReconcileModal(currentModalOrder.id, 'refunded')}
+                className="rounded-lg border border-[#E5D4C2] px-4 py-2.5 text-xs font-semibold text-[#1C172B] disabled:opacity-60"
               >
-                Refund
+                {reconcilingStatus === 'refunded' ? 'Saving…' : 'Refund'}
               </button>
             </div>
 

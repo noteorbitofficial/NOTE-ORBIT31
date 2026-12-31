@@ -5,7 +5,7 @@ import {
   CloudUpload,
   FolderOpen,
   Loader2,
-  RotateCcw,
+  RefreshCw,
   Upload,
 } from 'lucide-react';
 import { useNoteOrbit } from '../../context/NoteOrbitContext';
@@ -17,13 +17,14 @@ export const AdminWebsiteView: React.FC = () => {
     updateWebsiteSettings,
     categories,
     setAdminSection,
-    resetDemoData,
+    refreshFromDatabase,
     seedCloudDatabase,
     cloudSynced,
     pushToast,
   } = useNoteOrbit();
 
   const [syncing, setSyncing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [draft, setDraft] = useState(websiteSettings);
@@ -42,6 +43,17 @@ export const AdminWebsiteView: React.FC = () => {
       await seedCloudDatabase();
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleRefreshFromDb = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await refreshFromDatabase();
+      setDirty(false);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -93,15 +105,12 @@ export const AdminWebsiteView: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (window.confirm('Reset local browser preview cache? Cloud Firestore data will NOT be deleted.')) {
-              resetDemoData();
-            }
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+          disabled={refreshing}
+          onClick={handleRefreshFromDb}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5D4C2] bg-white px-3.5 py-2 text-xs font-semibold text-[#1C172B] hover:border-[#5D4B8A] disabled:opacity-60"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Reset Local Preview</span>
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span>{refreshing ? 'Refreshing…' : 'Refresh from Database'}</span>
         </button>
       </div>
 
@@ -116,7 +125,7 @@ export const AdminWebsiteView: React.FC = () => {
               Cloud Database Sync · {cloudSynced ? 'Connected & Real-Time Synced' : 'Ready to Initialize'}
             </h2>
             <p className="mt-0.5 text-xs text-[#554E63]">
-              Changes save directly to Firebase Firestore and reflect immediately on the storefront without redeploying. Use the button below only for initial seeding.
+              Changes save directly to Firebase Firestore and sync to the live storefront in real time. Initialization runs only once on an empty database and never restores deleted records or overwrites edits.
             </p>
           </div>
         </div>
@@ -129,12 +138,12 @@ export const AdminWebsiteView: React.FC = () => {
           {syncing ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Syncing to Cloud…</span>
+              <span>Checking Cloud…</span>
             </>
           ) : (
             <>
               <CloudUpload className="h-4 w-4" />
-              <span>Sync Initial Catalog to Cloud</span>
+              <span>Initialize Empty Cloud Catalog</span>
             </>
           )}
         </button>

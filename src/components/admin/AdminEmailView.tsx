@@ -24,15 +24,36 @@ export const AdminEmailView: React.FC = () => {
   } = useNoteOrbit();
 
   const [draftSettings, setDraftSettings] = useState(emailSettings);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [selectedTplId, setSelectedTplId] = useState(emailTemplates[0]?.id ?? '');
   const [testRecipient, setTestRecipient] = useState('noteorbit.official@gmail.com');
   const [secretInput, setSecretInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingTpl, setSavingTpl] = useState(false);
   const [sending, setSending] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerEmailStatus | null>(null);
 
   const selectedTpl = emailTemplates.find((t) => t.id === selectedTplId) ?? emailTemplates[0];
-  const [tplDraft, setTplDraft] = useState<EmailTemplate>(selectedTpl);
+  const [tplDraft, setTplDraft] = useState<EmailTemplate | undefined>(selectedTpl);
+  const [tplDirty, setTplDirty] = useState(false);
+
+  useEffect(() => {
+    if (!settingsDirty) {
+      setDraftSettings(emailSettings);
+    }
+  }, [emailSettings, settingsDirty]);
+
+  useEffect(() => {
+    if (!selectedTplId && emailTemplates[0]?.id) {
+      setSelectedTplId(emailTemplates[0].id);
+      if (!tplDirty) setTplDraft(emailTemplates[0]);
+      return;
+    }
+    const latest = emailTemplates.find((t) => t.id === selectedTplId) ?? emailTemplates[0];
+    if (latest && !tplDirty) {
+      setTplDraft(latest);
+    }
+  }, [emailTemplates, selectedTplId, tplDirty]);
 
   useEffect(() => {
     authFetch('/api/admin/email/status')
@@ -46,6 +67,7 @@ export const AdminEmailView: React.FC = () => {
   const handlePickTemplate = (tpl: EmailTemplate) => {
     setSelectedTplId(tpl.id);
     setTplDraft(tpl);
+    setTplDirty(false);
   };
 
   const handleSaveProvider = async (e: React.FormEvent) => {
@@ -71,7 +93,7 @@ export const AdminEmailView: React.FC = () => {
       }
       const status = (await resp.json()) as ServerEmailStatus;
       setServerStatus(status);
-      updateEmailSettings({
+      await updateEmailSettings({
         ...draftSettings,
         hasApiKeyStored:
           draftSettings.provider === 'resend'
@@ -82,6 +104,7 @@ export const AdminEmailView: React.FC = () => {
             ? status.hasSecretStored
             : draftSettings.hasPasswordStored,
       });
+      setSettingsDirty(false);
       setSecretInput('');
       pushToast(
         'Email credentials saved securely',
@@ -100,7 +123,7 @@ export const AdminEmailView: React.FC = () => {
   };
 
   const handleSendTest = async () => {
-    if (!testRecipient.trim()) return;
+    if (!testRecipient.trim() || !tplDraft) return;
     setSending(true);
     const nowLabel = new Date().toISOString().replace('T', ' ').slice(0, 16);
     try {
@@ -126,7 +149,7 @@ export const AdminEmailView: React.FC = () => {
         error?: string;
       };
       const succeeded = resp.ok && Boolean(result.ok);
-      appendEmailLog({
+      await appendEmailLog({
         id: `el-${Date.now()}`,
         recipient: testRecipient.trim(),
         templateName: tplDraft.name,
@@ -137,7 +160,7 @@ export const AdminEmailView: React.FC = () => {
         providerMessageId: result.messageId,
         failureReason: succeeded ? undefined : result.error || 'Provider rejected request',
         sentAt: nowLabel,
-      });
+      }).catch(() => {});
       if (succeeded) {
         pushToast('Test email accepted by provider', `Queued for ${testRecipient.trim()}`, 'success');
       } else {
@@ -154,7 +177,9 @@ export const AdminEmailView: React.FC = () => {
     }
   };
 
-  const deliveredCount = emailLogs.filter((l) => l.status === 'delivered').length;
+  const deliveredCount = emailLogs.filter(
+    (l) => l.status === 'delivered' || l.status === 'accepted'
+  ).length;
   const failedCount = emailLogs.filter((l) => l.status === 'failed').length;
   const pendingCount = emailLogs.filter((l) => l.status === 'pending').length;
 
@@ -235,9 +260,10 @@ export const AdminEmailView: React.FC = () => {
               <input
                 type="checkbox"
                 checked={draftSettings.automaticEmailsEnabled}
-                onChange={(e) =>
-                  setDraftSettings({ ...draftSettings, automaticEmailsEnabled: e.target.checked })
-                }
+                onChange={(e) => {
+                  setDraftSettings({ ...draftSettings, automaticEmailsEnabled: e.target.checked });
+                  setSettingsDirty(true);
+                }}
               />
               Enable Automatic Delivery Emails
             </label>
@@ -248,12 +274,13 @@ export const AdminEmailView: React.FC = () => {
               Provider
               <select
                 value={draftSettings.provider}
-                onChange={(e) =>
+                onChange={(e) => {
                   setDraftSettings({
                     ...draftSettings,
                     provider: e.target.value as EmailProviderType,
-                  })
-                }
+                  });
+                  setSettingsDirty(true);
+                }}
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 text-sm font-normal"
               >
                 <option value="resend">Resend</option>
@@ -266,12 +293,13 @@ export const AdminEmailView: React.FC = () => {
               Encryption
               <select
                 value={draftSettings.encryption}
-                onChange={(e) =>
+                onChange={(e) => {
                   setDraftSettings({
                     ...draftSettings,
                     encryption: e.target.value as 'TLS' | 'SSL' | 'NONE',
-                  })
-                }
+                  });
+                  setSettingsDirty(true);
+                }}
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 text-sm font-normal"
               >
                 <option value="TLS">TLS</option>
@@ -283,7 +311,10 @@ export const AdminEmailView: React.FC = () => {
               SMTP Host
               <input
                 value={draftSettings.smtpHost}
-                onChange={(e) => setDraftSettings({ ...draftSettings, smtpHost: e.target.value })}
+                onChange={(e) => {
+                  setDraftSettings({ ...draftSettings, smtpHost: e.target.value });
+                  setSettingsDirty(true);
+                }}
                 placeholder="smtp.gmail.com"
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-xs font-normal"
               />
@@ -292,7 +323,10 @@ export const AdminEmailView: React.FC = () => {
               SMTP Port
               <input
                 value={draftSettings.smtpPort}
-                onChange={(e) => setDraftSettings({ ...draftSettings, smtpPort: e.target.value })}
+                onChange={(e) => {
+                  setDraftSettings({ ...draftSettings, smtpPort: e.target.value });
+                  setSettingsDirty(true);
+                }}
                 placeholder="587"
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-xs font-normal"
               />
@@ -301,7 +335,10 @@ export const AdminEmailView: React.FC = () => {
               Sender Name
               <input
                 value={draftSettings.senderName}
-                onChange={(e) => setDraftSettings({ ...draftSettings, senderName: e.target.value })}
+                onChange={(e) => {
+                  setDraftSettings({ ...draftSettings, senderName: e.target.value });
+                  setSettingsDirty(true);
+                }}
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 text-sm font-normal"
               />
             </label>
@@ -309,7 +346,10 @@ export const AdminEmailView: React.FC = () => {
               Sender Email
               <input
                 value={draftSettings.senderEmail}
-                onChange={(e) => setDraftSettings({ ...draftSettings, senderEmail: e.target.value })}
+                onChange={(e) => {
+                  setDraftSettings({ ...draftSettings, senderEmail: e.target.value });
+                  setSettingsDirty(true);
+                }}
                 placeholder="orders@noteorbit.in"
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-xs font-normal"
               />
@@ -318,9 +358,10 @@ export const AdminEmailView: React.FC = () => {
               SMTP Username
               <input
                 value={draftSettings.smtpUsername}
-                onChange={(e) =>
-                  setDraftSettings({ ...draftSettings, smtpUsername: e.target.value })
-                }
+                onChange={(e) => {
+                  setDraftSettings({ ...draftSettings, smtpUsername: e.target.value });
+                  setSettingsDirty(true);
+                }}
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-xs font-normal"
               />
             </label>
@@ -406,51 +447,80 @@ export const AdminEmailView: React.FC = () => {
           ))}
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            updateEmailTemplate({
-              ...tplDraft,
-              updatedAt: new Date().toISOString().slice(0, 10),
-            });
-          }}
-          className="space-y-4 rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-8"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-extrabold text-[#1C172B]">{tplDraft.name}</h3>
-            <label className="flex items-center gap-2 text-xs font-semibold">
-              <input
-                type="checkbox"
-                checked={tplDraft.enabled}
-                onChange={(e) => setTplDraft({ ...tplDraft, enabled: e.target.checked })}
-              />
-              Enabled
-            </label>
-          </div>
-          <label className="block text-xs font-semibold text-[#554E63]">
-            Subject Line
-            <input
-              value={tplDraft.subject}
-              onChange={(e) => setTplDraft({ ...tplDraft, subject: e.target.value })}
-              className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 text-sm font-normal"
-            />
-          </label>
-          <label className="block text-xs font-semibold text-[#554E63]">
-            Message Body (merge tags: {'{{customer_name}}'}, {'{{order_ref}}'}, {'{{amount_inr}}'}, {'{{download_url}}'})
-            <textarea
-              rows={7}
-              value={tplDraft.body}
-              onChange={(e) => setTplDraft({ ...tplDraft, body: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] p-3 font-mono text-xs font-normal leading-relaxed"
-            />
-          </label>
-          <button
-            type="submit"
-            className="rounded-lg bg-[#5D4B8A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#4E3D7A]"
+        {tplDraft ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (savingTpl) return;
+              setSavingTpl(true);
+              try {
+                await updateEmailTemplate({
+                  ...tplDraft,
+                  updatedAt: new Date().toISOString().slice(0, 10),
+                });
+                setTplDirty(false);
+              } finally {
+                setSavingTpl(false);
+              }
+            }}
+            className="space-y-4 rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-8"
           >
-            Save Template
-          </button>
-        </form>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-[#1C172B]">{tplDraft.name}</h3>
+              <label className="flex items-center gap-2 text-xs font-semibold">
+                <input
+                  type="checkbox"
+                  checked={tplDraft.enabled}
+                  onChange={(e) => {
+                    setTplDraft({ ...tplDraft, enabled: e.target.checked });
+                    setTplDirty(true);
+                  }}
+                />
+                Enabled
+              </label>
+            </div>
+            <label className="block text-xs font-semibold text-[#554E63]">
+              Subject Line
+              <input
+                value={tplDraft.subject}
+                onChange={(e) => {
+                  setTplDraft({ ...tplDraft, subject: e.target.value });
+                  setTplDirty(true);
+                }}
+                className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 text-sm font-normal"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-[#554E63]">
+              Message Body (merge tags: {'{{customer_name}}'}, {'{{order_ref}}'}, {'{{amount_inr}}'}, {'{{download_url}}'})
+              <textarea
+                rows={7}
+                value={tplDraft.body}
+                onChange={(e) => {
+                  setTplDraft({ ...tplDraft, body: e.target.value });
+                  setTplDirty(true);
+                }}
+                className="mt-1 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] p-3 font-mono text-xs font-normal leading-relaxed"
+              />
+            </label>
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={savingTpl}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#5D4B8A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#4E3D7A] disabled:opacity-60"
+              >
+                {savingTpl && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{savingTpl ? 'Saving…' : 'Save Template'}</span>
+              </button>
+              {tplDirty && (
+                <span className="text-xs font-semibold text-amber-700">Unsaved template edits</span>
+              )}
+            </div>
+          </form>
+        ) : (
+          <div className="rounded-2xl border border-[#E5D4C2] bg-white p-6 text-sm text-[#787085] lg:col-span-8">
+            No email templates available.
+          </div>
+        )}
       </div>
 
       {/* Email Logs */}
@@ -476,7 +546,7 @@ export const AdminEmailView: React.FC = () => {
                 <td className="px-4 py-3 text-[#554E63]">{log.provider}</td>
                 <td
                   className={`px-4 py-3 font-semibold capitalize ${
-                    log.status === 'delivered'
+                    log.status === 'delivered' || log.status === 'accepted'
                       ? 'text-[#1FAA7F]'
                       : log.status === 'failed'
                       ? 'text-rose-700'

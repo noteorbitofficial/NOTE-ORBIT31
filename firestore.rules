@@ -596,5 +596,16 @@ service cloud.firestore {
       allow update: if isValidId(genId) && isAdmin() && isValidAiGeneration(incoming());
       allow delete: if isValidId(genId) && isAdmin();
     }
+
+    // 13. Initialization sentinel (immutable once created — prevents re-seeding deleted records)
+    match /system_meta/{metaId} {
+      allow get: if isValidId(metaId);
+      allow list: if false;
+      allow create: if isValidId(metaId) && isAdmin() &&
+        incoming().keys().hasAll(['seededAt']) &&
+        incoming().keys().hasOnly(['seededAt', 'version']) &&
+        incoming().seededAt is string && incoming().seededAt.size() <= 60;
+      allow update, delete: if false;
+    }
   }
 }

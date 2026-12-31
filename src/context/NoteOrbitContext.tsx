@@ -3,17 +3,12 @@ import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
   INITIAL_CATEGORIES,
   INITIAL_COUPONS,
-  INITIAL_CUSTOMERS,
-  INITIAL_DOWNLOADS,
   INITIAL_EBOOKS,
-  INITIAL_EMAIL_LOGS,
   INITIAL_EMAIL_SETTINGS,
   INITIAL_EMAIL_TEMPLATES,
   INITIAL_GATEWAYS,
-  INITIAL_ORDERS,
   INITIAL_QR_SETTINGS,
   INITIAL_TESTIMONIALS,
-  INITIAL_TRANSACTIONS,
   INITIAL_WEBSITE_SETTINGS,
 } from '../data/seedData';
 import {
@@ -110,6 +105,7 @@ interface NoteOrbitContextValue {
   logoutCustomer: () => Promise<void>;
   logoutAdmin: () => Promise<void>;
   seedCloudDatabase: () => Promise<void>;
+  refreshFromDatabase: () => Promise<void>;
   cloudSynced: boolean;
   syncStatus: 'idle' | 'saving' | 'saved' | 'error';
 
@@ -142,7 +138,7 @@ interface NoteOrbitContextValue {
 
   // Checkout / Orders
   placePendingOrder: (payload: PlaceOrderPayload) => Order;
-  reconcileOrderPayment: (orderId: string, nextStatus: OrderPaymentStatus, reference?: string) => void;
+  reconcileOrderPayment: (orderId: string, nextStatus: OrderPaymentStatus, reference?: string) => Promise<void>;
   resendOrderConfirmationEmail: (orderId: string) => Promise<void>;
   getPurchasedEbookUrl: (ebookId: string, orderId?: string) => Promise<string | null>;
   recordDownload: (ebook: Ebook) => Promise<void>;
@@ -151,7 +147,7 @@ interface NoteOrbitContextValue {
   upsertEbook: (ebook: Ebook) => Promise<void>;
   deleteEbook: (id: string) => Promise<void>;
   toggleEbookStatus: (id: string) => Promise<void>;
-  toggleCustomerStatus: (id: string) => void;
+  toggleCustomerStatus: (id: string) => Promise<void>;
   upsertCategory: (cat: Category) => Promise<void>;
   deleteCategory: (id: string) => Promise<void>;
   deleteCategorySafe: (id: string, reassignToCategoryId?: string) => Promise<void>;
@@ -171,7 +167,7 @@ interface NoteOrbitContextValue {
   sendDemoTestEmail: (recipient: string, templateName: string) => void;
   updateWebsiteSettings: (settings: WebsiteSettings) => Promise<void>;
   addAiHistory: (record: AiGenerationRecord) => void;
-  resetDemoData: () => void;
+  resetDemoData: () => Promise<void>;
 }
 
 const isAdminPath = (pathname: string): boolean => {
@@ -241,54 +237,28 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [cloudSynced, setCloudSynced] = useState(false);
+  const [catalogInitialized, setCatalogInitialized] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const syncTimerRef = useRef<number | null>(null);
 
-  // Domain State (hydrated initially from seed / local cache, overwritten by live Firestore when available)
-  const [categories, setCategories] = useState<Category[]>(() =>
-    storageAdapter.read('categories', INITIAL_CATEGORIES)
-  );
-  const [ebooks, setEbooks] = useState<Ebook[]>(() =>
-    storageAdapter.read('ebooks', INITIAL_EBOOKS)
-  );
-  const [customers, setCustomers] = useState<CustomerUser[]>(() =>
-    storageAdapter.read('customers', INITIAL_CUSTOMERS)
-  );
-  const [orders, setOrders] = useState<Order[]>(() =>
-    storageAdapter.read('orders', INITIAL_ORDERS)
-  );
-  const [downloads, setDownloads] = useState<DownloadRecord[]>(() =>
-    storageAdapter.read('downloads', INITIAL_DOWNLOADS)
-  );
-  const [gateways, setGateways] = useState<PaymentGateway[]>(() =>
-    storageAdapter.read('gateways', INITIAL_GATEWAYS)
-  );
-  const [transactions, setTransactions] = useState<PaymentTransaction[]>(() =>
-    storageAdapter.read('transactions', INITIAL_TRANSACTIONS)
-  );
-  const [qrSettings, setQrSettings] = useState<QrPaymentSettings>(() =>
-    storageAdapter.read('qr_settings', INITIAL_QR_SETTINGS)
-  );
-  const [emailSettings, setEmailSettings] = useState<EmailSettings>(() =>
-    storageAdapter.read('email_settings', INITIAL_EMAIL_SETTINGS)
-  );
-  const [emailTemplates, setEmailTemplates] = useState<EmailTemplate[]>(() =>
-    storageAdapter.read('email_templates', INITIAL_EMAIL_TEMPLATES)
-  );
-  const [emailLogs, setEmailLogs] = useState<EmailLog[]>(() =>
-    storageAdapter.read('email_logs', INITIAL_EMAIL_LOGS)
-  );
-  const [coupons, setCoupons] = useState<Coupon[]>(() =>
-    storageAdapter.read('coupons', INITIAL_COUPONS)
-  );
+  // Domain State: NEVER hydrate catalog/categories/settings from stale localStorage!
+  // Only the customer shopping cart uses localStorage. Firestore is the single source of truth.
+  const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
+  const [ebooks, setEbooks] = useState<Ebook[]>(INITIAL_EBOOKS);
+  const [customers, setCustomers] = useState<CustomerUser[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
+  const [gateways, setGateways] = useState<PaymentGateway[]>(INITIAL_GATEWAYS);
+  const [transactions, setTransactions] = useState<PaymentTransaction[]>([]);
+  const [qrSettings, setQrSettings] = useState<QrPaymentSettings>(INITIAL_QR_SETTINGS);
+  const [emailSettings, setEmailSettings] = useState<EmailSettings>(INITIAL_EMAIL_SETTINGS);
+  const [emailTemplates, setEmailTemplates] = useState<EmailTemplate[]>(INITIAL_EMAIL_TEMPLATES);
+  const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>(INITIAL_COUPONS);
   const [couponUsages, setCouponUsages] = useState<CouponUsage[]>([]);
   const [popups, setPopups] = useState<PopupBanner[]>([]);
-  const [websiteSettings, setWebsiteSettings] = useState<WebsiteSettings>(() =>
-    storageAdapter.read('website_settings', INITIAL_WEBSITE_SETTINGS)
-  );
-  const [aiHistory, setAiHistory] = useState<AiGenerationRecord[]>(() =>
-    storageAdapter.read('ai_history', [])
-  );
+  const [websiteSettings, setWebsiteSettings] = useState<WebsiteSettings>(INITIAL_WEBSITE_SETTINGS);
+  const [aiHistory, setAiHistory] = useState<AiGenerationRecord[]>([]);
   const [cart, setCart] = useState<CartItem[]>(() =>
     storageAdapter.read('cart', [])
   );
@@ -321,13 +291,26 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  // Purge any legacy Phase 1 catalog/category/settings cache from localStorage once on startup
   useEffect(() => {
+    storageAdapter.clearLegacyCatalogCache();
     return () => {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
   }, []);
 
-  // Startup Firestore connectivity probe + public catalog sync
+  // Keep browser document title & SEO meta description synced live with Website Settings
+  useEffect(() => {
+    if (websiteSettings.seoTitle) {
+      document.title = websiteSettings.seoTitle;
+    }
+    if (websiteSettings.seoDescription) {
+      const meta = document.querySelector('meta[name="description"]');
+      if (meta) meta.setAttribute('content', websiteSettings.seoDescription);
+    }
+  }, [websiteSettings.seoTitle, websiteSettings.seoDescription]);
+
+  // Startup Firestore connectivity probe + authoritative public catalog fetch
   useEffect(() => {
     let active = true;
     (async () => {
@@ -335,18 +318,20 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         const pub = await firestoreRepository.fetchPublicCatalog();
         if (!active) return;
-        if (pub.categories.length > 0) {
-          setCategories(pub.categories.sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)));
+        if (pub.initialized) {
+          setCatalogInitialized(true);
           setCloudSynced(true);
+          // Authoritative: apply Firestore results even if empty (so deleted records never return!)
+          setCategories(pub.categories);
+          setEbooks(pub.ebooks);
+          setGateways(pub.gateways);
+          setCoupons(pub.coupons);
+          setPopups(pub.popups);
+          if (pub.websiteSettings) setWebsiteSettings(pub.websiteSettings);
+          if (pub.qrSettings) setQrSettings(pub.qrSettings);
         }
-        if (pub.ebooks.length > 0) setEbooks(pub.ebooks);
-        if (pub.gateways.length > 0) setGateways(pub.gateways);
-        if (pub.coupons.length > 0) setCoupons(pub.coupons);
-        if (pub.popups.length > 0) setPopups(pub.popups);
-        if (pub.websiteSettings) setWebsiteSettings(pub.websiteSettings);
-        if (pub.qrSettings) setQrSettings(pub.qrSettings);
-      } catch {
-        // Storefront stays usable with seed defaults until admin initializes cloud catalog
+      } catch (err) {
+        console.error('Initial catalog fetch failed:', err);
       }
     })();
     return () => {
@@ -354,33 +339,66 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, []);
 
-  // Real-time Firestore listener so storefront reflects Admin edits immediately without redeploy.
-  // In authenticated Admin mode we skip filtered public listeners for ebooks/gateways/coupons/popups
-  // so draft/disabled items stay visible in the Admin dashboard.
+  // Real-time Firestore synchronization:
+  // - Storefront (!isAdminAuthenticated): live public catalog (accepts empty snapshots once initialized).
+  // - Admin (isAdminAuthenticated): live full workspace across ALL 15 collections (drafts, disabled, orders, customers, logs, etc.).
   useEffect(() => {
+    if (isAdminAuthenticated) {
+      const unsubscribe = firestoreRepository.subscribeAdminWorkspace({
+        onCategories: (items) => {
+          setCategories(items);
+          setCloudSynced(true);
+          setCatalogInitialized(true);
+        },
+        onEbooks: (items) => setEbooks(items),
+        onCustomers: (items) => setCustomers(items),
+        onOrders: (items) => setOrders(items),
+        onGateways: (items) => setGateways(items),
+        onTransactions: (items) => setTransactions(items),
+        onCoupons: (items) => setCoupons(items),
+        onCouponUsages: (items) => setCouponUsages(items),
+        onPopups: (items) => setPopups(items),
+        onWebsiteSettings: (settings) => {
+          setWebsiteSettings(settings);
+          setCatalogInitialized(true);
+          setCloudSynced(true);
+        },
+        onQrSettings: (settings) => setQrSettings(settings),
+        onEmailSettings: (settings) => setEmailSettings(settings),
+        onEmailTemplates: (items) => {
+          if (items.length > 0) setEmailTemplates(items);
+        },
+        onEmailLogs: (items) => setEmailLogs(items),
+        onAiHistory: (items) => setAiHistory(items),
+        onError: () => {
+          setSyncStatus('error');
+        },
+      });
+      return unsubscribe;
+    }
+
+    if (!catalogInitialized) return;
+
     const unsubscribe = firestoreRepository.subscribePublicCatalog({
       onCategories: (items) => {
         setCategories(items);
         setCloudSynced(true);
       },
+      onEbooks: (items) => setEbooks(items),
+      onGateways: (items) => setGateways(items),
+      onCoupons: (items) => setCoupons(items),
+      onPopups: (items) => setPopups(items),
       onWebsiteSettings: (settings) => {
         setWebsiteSettings(settings);
         setCloudSynced(true);
       },
-      onQrSettings: (settings) => {
-        setQrSettings(settings);
+      onQrSettings: (settings) => setQrSettings(settings),
+      onError: () => {
+        setSyncStatus('error');
       },
-      ...(isAdminAuthenticated
-        ? {}
-        : {
-            onEbooks: (items: Ebook[]) => setEbooks(items),
-            onGateways: (items: PaymentGateway[]) => setGateways(items),
-            onCoupons: (items: Coupon[]) => setCoupons(items),
-            onPopups: (items: PopupBanner[]) => setPopups(items),
-          }),
     });
     return unsubscribe;
-  }, [isAdminAuthenticated]);
+  }, [isAdminAuthenticated, catalogInitialized]);
 
   // Firebase Auth listener + scoped data fetch
   useEffect(() => {
@@ -411,27 +429,36 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             user.email || INITIAL_ADMIN_EMAIL,
             user.displayName || 'NoteOrbit Admin'
           );
-          const adminData = await firestoreRepository.fetchAdminWorkspace();
-          if (adminData.categories.length > 0) {
-            setCategories(adminData.categories);
+          const [initialized, adminData] = await Promise.all([
+            firestoreRepository.isCatalogInitialized(),
+            firestoreRepository.fetchAdminWorkspace(),
+          ]);
+          if (initialized) {
+            setCatalogInitialized(true);
             setCloudSynced(true);
+            setCategories(adminData.categories);
+            setEbooks(adminData.ebooks);
+            setGateways(adminData.gateways);
+            setCoupons(adminData.coupons);
+          } else {
+            if (adminData.categories.length > 0) setCategories(adminData.categories);
+            if (adminData.ebooks.length > 0) setEbooks(adminData.ebooks);
+            if (adminData.gateways.length > 0) setGateways(adminData.gateways);
+            if (adminData.coupons.length > 0) setCoupons(adminData.coupons);
           }
-          if (adminData.ebooks.length > 0) setEbooks(adminData.ebooks);
-          if (adminData.customers.length > 0) setCustomers(adminData.customers);
-          if (adminData.orders.length > 0) setOrders(adminData.orders);
-          if (adminData.gateways.length > 0) setGateways(adminData.gateways);
-          if (adminData.transactions.length > 0) setTransactions(adminData.transactions);
-          if (adminData.coupons.length > 0) setCoupons(adminData.coupons);
+          setCustomers(adminData.customers);
+          setOrders(adminData.orders);
+          setTransactions(adminData.transactions);
           setCouponUsages(adminData.couponUsages);
           setPopups(adminData.popups);
           if (adminData.emailSettings) setEmailSettings(adminData.emailSettings);
           if (adminData.emailTemplates.length > 0) setEmailTemplates(adminData.emailTemplates);
-          if (adminData.emailLogs.length > 0) setEmailLogs(adminData.emailLogs);
-          if (adminData.aiHistory.length > 0) setAiHistory(adminData.aiHistory);
+          setEmailLogs(adminData.emailLogs);
+          setAiHistory(adminData.aiHistory);
         } else {
           const scoped = await firestoreRepository.fetchUserScopedData(user.uid);
-          if (scoped.orders.length > 0) setOrders(scoped.orders);
-          if (scoped.downloads.length > 0) setDownloads(scoped.downloads);
+          setOrders(scoped.orders);
+          setDownloads(scoped.downloads);
         }
       } catch (error) {
         console.error('Auth/Firestore sync error:', error);
@@ -514,13 +541,71 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     pushToast('Signed out of Admin', 'Session closed', 'info');
   }, [pushToast]);
 
+  const refreshFromDatabase = useCallback(async () => {
+    setSyncStatus('saving');
+    try {
+      storageAdapter.clearLegacyCatalogCache();
+      if (isAdminAuthenticated) {
+        const [adminData, pub] = await Promise.all([
+          firestoreRepository.fetchAdminWorkspace(),
+          firestoreRepository.fetchPublicCatalog(),
+        ]);
+        if (pub.initialized) {
+          setCatalogInitialized(true);
+          setCloudSynced(true);
+          setCategories(adminData.categories);
+          setEbooks(adminData.ebooks);
+          setGateways(adminData.gateways);
+          setCoupons(adminData.coupons);
+          if (pub.websiteSettings) setWebsiteSettings(pub.websiteSettings);
+          if (pub.qrSettings) setQrSettings(pub.qrSettings);
+        }
+        setCustomers(adminData.customers);
+        setOrders(adminData.orders);
+        setTransactions(adminData.transactions);
+        setCouponUsages(adminData.couponUsages);
+        setPopups(adminData.popups);
+        if (adminData.emailSettings) setEmailSettings(adminData.emailSettings);
+        if (adminData.emailTemplates.length > 0) setEmailTemplates(adminData.emailTemplates);
+        setEmailLogs(adminData.emailLogs);
+        setAiHistory(adminData.aiHistory);
+      } else {
+        const pub = await firestoreRepository.fetchPublicCatalog();
+        if (pub.initialized) {
+          setCatalogInitialized(true);
+          setCloudSynced(true);
+          setCategories(pub.categories);
+          setEbooks(pub.ebooks);
+          setGateways(pub.gateways);
+          setCoupons(pub.coupons);
+          setPopups(pub.popups);
+          if (pub.websiteSettings) setWebsiteSettings(pub.websiteSettings);
+          if (pub.qrSettings) setQrSettings(pub.qrSettings);
+        }
+      }
+      setSyncStatus('saved');
+      pushToast('Database refreshed', 'Loaded latest saved records from Firestore', 'success');
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = window.setTimeout(() => {
+        setSyncStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+      }, 3000);
+    } catch (error) {
+      setSyncStatus('error');
+      pushToast(
+        'Refresh failed',
+        error instanceof Error ? error.message.slice(0, 120) : 'Unable to reach Firestore',
+        'error'
+      );
+    }
+  }, [isAdminAuthenticated, pushToast]);
+
   const seedCloudDatabase = useCallback(async () => {
     if (!isAdminAuthenticated) {
       pushToast('Admin sign-in required', `Sign in as ${INITIAL_ADMIN_EMAIL}`, 'warning');
       return;
     }
     try {
-      await firestoreRepository.seedInitialData({
+      const result = await firestoreRepository.seedInitialData({
         categories: INITIAL_CATEGORIES,
         ebooks: INITIAL_EBOOKS,
         gateways: INITIAL_GATEWAYS,
@@ -530,12 +615,22 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         emailSettings: INITIAL_EMAIL_SETTINGS,
         emailTemplates: INITIAL_EMAIL_TEMPLATES,
       });
+      if (result.alreadyInitialized) {
+        pushToast(
+          'Already initialized',
+          'Existing database records and deletions are protected from being overwritten.',
+          'info'
+        );
+        await refreshFromDatabase();
+        return;
+      }
+      setCatalogInitialized(true);
       setCloudSynced(true);
-      pushToast('Firestore catalog initialized', 'All initial NoteOrbit records synced to cloud', 'success');
+      pushToast('Firestore catalog initialized', 'One-time setup complete. Future edits & deletions are permanent.', 'success');
     } catch (error) {
-      pushToast('Cloud sync failed', error instanceof Error ? error.message.slice(0, 120) : 'Check rules', 'error');
+      pushToast('Cloud init failed', error instanceof Error ? error.message.slice(0, 120) : 'Check rules', 'error');
     }
-  }, [isAdminAuthenticated, pushToast]);
+  }, [isAdminAuthenticated, pushToast, refreshFromDatabase]);
 
   // Cart
   const addToCart = useCallback(
@@ -795,9 +890,13 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const reconcileOrderPayment = useCallback(
-    (orderId: string, nextStatus: OrderPaymentStatus, reference?: string) => {
+    async (orderId: string, nextStatus: OrderPaymentStatus, reference?: string) => {
       const targetOrder = orders.find((o) => o.id === orderId);
       if (!targetOrder) return;
+      if (!isAdminAuthenticated) {
+        pushToast('Admin sign-in required', 'Only authorized admins can reconcile orders.', 'error');
+        throw new Error('Admin sign-in required');
+      }
       const nowLabel = new Date().toISOString().replace('T', ' ').slice(0, 16);
 
       const updatedOrder: Order = {
@@ -820,168 +919,171 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             : targetOrder.emailDeliveryStatus || 'not_sent',
       };
 
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
-      if (isAdminAuthenticated) {
-        firestoreRepository.saveOrder(updatedOrder).catch(() => {});
-      }
+      const matchingTxns = transactions
+        .filter((t) => t.orderId === orderId)
+        .map((t) => ({
+          ...t,
+          status: nextStatus,
+          providerRef: reference?.trim() || t.providerRef,
+          signatureVerified: nextStatus === 'verified',
+        }));
 
-      setTransactions((prev) =>
-        prev.map((t) => {
-          if (t.orderId !== orderId) return t;
-          const nextTxn: PaymentTransaction = {
-            ...t,
-            status: nextStatus,
-            providerRef: reference?.trim() || t.providerRef,
-            signatureVerified: nextStatus === 'verified',
-          };
-          if (isAdminAuthenticated) {
-            firestoreRepository.saveTransaction(nextTxn).catch(() => {});
-          }
-          return nextTxn;
-        })
+      const targetCustomer = customers.find(
+        (c) =>
+          c.id === targetOrder.customerId ||
+          c.email.toLowerCase() === targetOrder.customerEmail.toLowerCase()
       );
+      const bookIds = targetOrder.items.map((i) => i.ebookId);
+      const updatedPurchasedIds = Array.from(
+        new Set([...(targetCustomer?.purchasedEbookIds ?? []), ...bookIds])
+      );
+      const nextSpent = (targetCustomer?.totalSpentInr ?? 0) + targetOrder.totalInr;
+      const nextOrdersCount = (targetCustomer?.ordersCount ?? 0) + 1;
+      const buyerUid = targetOrder.userId || targetOrder.customerId;
 
-      if (nextStatus === 'verified') {
-        const bookIds = targetOrder.items.map((i) => i.ebookId);
-        const targetCustomer = customers.find(
-          (c) =>
-            c.id === targetOrder.customerId ||
-            c.email.toLowerCase() === targetOrder.customerEmail.toLowerCase()
-        );
-        const updatedPurchasedIds = Array.from(
-          new Set([...(targetCustomer?.purchasedEbookIds ?? []), ...bookIds])
-        );
-        const nextSpent = (targetCustomer?.totalSpentInr ?? 0) + targetOrder.totalInr;
-        const nextOrdersCount = (targetCustomer?.ordersCount ?? 0) + 1;
+      setSyncStatus('saving');
+      try {
+        await Promise.all([
+          firestoreRepository.saveOrder(updatedOrder),
+          ...matchingTxns.map((txn) => firestoreRepository.saveTransaction(txn)),
+          ...(nextStatus === 'verified' && buyerUid && !buyerUid.startsWith('guest-')
+            ? [
+                firestoreRepository.updateUserEntitlements(buyerUid, {
+                  name: targetCustomer?.name || targetOrder.customerName,
+                  email: targetCustomer?.email || targetOrder.customerEmail,
+                  status: targetCustomer?.status || 'active',
+                  purchasedEbookIds: updatedPurchasedIds,
+                  totalSpentInr: nextSpent,
+                  ordersCount: nextOrdersCount,
+                }),
+              ]
+            : []),
+        ]);
 
-        setCustomers((prev) =>
-          prev.map((c) => {
-            if (
-              c.id !== targetOrder.customerId &&
-              c.email.toLowerCase() !== targetOrder.customerEmail.toLowerCase()
-            ) {
-              return c;
-            }
-            return {
-              ...c,
-              purchasedEbookIds: updatedPurchasedIds,
-              totalSpentInr: nextSpent,
-              ordersCount: nextOrdersCount,
-            };
-          })
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+        setTransactions((prev) =>
+          prev.map((t) => matchingTxns.find((mt) => mt.id === t.id) ?? t)
         );
-
-        const buyerUid = targetOrder.userId || targetOrder.customerId;
-        if (isAdminAuthenticated && buyerUid && !buyerUid.startsWith('guest-')) {
-          firestoreRepository
-            .updateUserEntitlements(buyerUid, {
-              name: targetCustomer?.name || targetOrder.customerName,
-              email: targetCustomer?.email || targetOrder.customerEmail,
-              status: targetCustomer?.status || 'active',
-              purchasedEbookIds: updatedPurchasedIds,
-              totalSpentInr: nextSpent,
-              ordersCount: nextOrdersCount,
+        if (nextStatus === 'verified') {
+          setCustomers((prev) =>
+            prev.map((c) => {
+              if (
+                c.id !== targetOrder.customerId &&
+                c.email.toLowerCase() !== targetOrder.customerEmail.toLowerCase()
+              ) {
+                return c;
+              }
+              return {
+                ...c,
+                purchasedEbookIds: updatedPurchasedIds,
+                totalSpentInr: nextSpent,
+                ordersCount: nextOrdersCount,
+              };
             })
-            .catch(() => {});
-        }
+          );
 
-        if (isAdminAuthenticated) {
-          (async () => {
-            // 1. Grant private Google Drive delivery URLs onto the verified order subcollection
-            const resolvedUrls: Record<string, string> = {};
-            const deliveryItems: { ebookId: string; title: string; googleDriveUrl: string }[] = [];
-            for (const item of targetOrder.items) {
-              const url = await resolveAdminDeliveryUrl(item.ebookId);
-              if (url) {
-                resolvedUrls[item.ebookId] = url;
-                deliveryItems.push({ ebookId: item.ebookId, title: item.title, googleDriveUrl: url });
-              }
+          // 1. Grant private Google Drive delivery URLs onto the verified order subcollection
+          const resolvedUrls: Record<string, string> = {};
+          const deliveryItems: { ebookId: string; title: string; googleDriveUrl: string }[] = [];
+          for (const item of targetOrder.items) {
+            const url = await resolveAdminDeliveryUrl(item.ebookId);
+            if (url) {
+              resolvedUrls[item.ebookId] = url;
+              deliveryItems.push({ ebookId: item.ebookId, title: item.title, googleDriveUrl: url });
             }
-            if (deliveryItems.length > 0 && buyerUid) {
-              await firestoreRepository
-                .grantOrderDeliveryLinks({
-                  orderId: targetOrder.id,
-                  userId: buyerUid,
-                  items: deliveryItems,
-                })
-                .catch(() => {});
-            }
+          }
+          if (deliveryItems.length > 0 && buyerUid) {
+            await firestoreRepository.grantOrderDeliveryLinks({
+              orderId: targetOrder.id,
+              userId: buyerUid,
+              items: deliveryItems,
+            });
+          }
 
-            // 1b. Track coupon redemption once order is verified
-            if (targetOrder.couponCode) {
-              const matchedCoupon = coupons.find(
-                (c) => c.code.toUpperCase() === targetOrder.couponCode!.toUpperCase()
-              );
-              if (matchedCoupon) {
-                const usageRecord: CouponUsage = {
-                  id: `cu-${targetOrder.id}`,
-                  couponId: matchedCoupon.id,
-                  couponCode: matchedCoupon.code,
-                  orderId: targetOrder.id,
-                  orderRef: targetOrder.orderRef,
-                  userId: buyerUid || undefined,
-                  customerEmail: targetOrder.customerEmail,
-                  discountInr: targetOrder.discountInr,
-                  usedAt: new Date().toISOString(),
-                };
-                const updatedCoupon: Coupon = {
-                  ...matchedCoupon,
-                  usedCount: (matchedCoupon.usedCount ?? 0) + 1,
-                  updatedAt: new Date().toISOString(),
-                };
-                await Promise.all([
-                  firestoreRepository.saveCouponUsage(usageRecord).catch(() => {}),
-                  firestoreRepository.saveCoupon(updatedCoupon).catch(() => {}),
-                ]);
-                setCouponUsages((prev) =>
-                  prev.some((u) => u.id === usageRecord.id) ? prev : [usageRecord, ...prev]
-                );
-                setCoupons((prev) =>
-                  prev.map((c) => (c.id === updatedCoupon.id ? updatedCoupon : c))
-                );
-              }
-            }
-
-            // 2. Send idempotent HTML purchase confirmation email ONLY when verified
-            if (emailSettings.automaticEmailsEnabled) {
-              const outcome = await dispatchOrderConfirmationEmail(updatedOrder, false, resolvedUrls);
-              if (outcome === 'failed') {
-                pushToast(
-                  'Payment verified · Email pending',
-                  'Configure sender credentials in Admin → Email Configuration to resend.',
-                  'warning'
-                );
-              }
-            } else {
-              const notSentOrder: Order = { ...updatedOrder, emailDeliveryStatus: 'pending' };
-              setOrders((prev) => prev.map((o) => (o.id === orderId ? notSentOrder : o)));
-              firestoreRepository.saveOrder(notSentOrder).catch(() => {});
-              const logEntry: EmailLog = {
-                id: `el-${Date.now()}`,
-                recipient: targetOrder.customerEmail,
-                templateName: 'Purchase Confirmation & Drive Access',
-                subject: `Your Purchase Was Successful! — ${targetOrder.orderRef}`,
-                emailType: 'purchase_confirmation',
+          // 1b. Track coupon redemption once order is verified (deduped by order id)
+          if (targetOrder.couponCode && !couponUsages.some((u) => u.id === `cu-${targetOrder.id}`)) {
+            const matchedCoupon = coupons.find(
+              (c) => c.code.toUpperCase() === targetOrder.couponCode!.toUpperCase()
+            );
+            if (matchedCoupon) {
+              const usageRecord: CouponUsage = {
+                id: `cu-${targetOrder.id}`,
+                couponId: matchedCoupon.id,
+                couponCode: matchedCoupon.code,
                 orderId: targetOrder.id,
                 orderRef: targetOrder.orderRef,
-                status: 'pending',
-                provider: `${emailSettings.provider.toUpperCase()} (Auto-email off)`,
-                sentAt: nowLabel,
+                userId: buyerUid || undefined,
+                customerEmail: targetOrder.customerEmail,
+                discountInr: targetOrder.discountInr,
+                usedAt: new Date().toISOString(),
               };
-              setEmailLogs((prev) => [logEntry, ...prev]);
-              firestoreRepository.saveEmailLog(logEntry).catch(() => {});
+              const updatedCoupon: Coupon = {
+                ...matchedCoupon,
+                usedCount: (matchedCoupon.usedCount ?? 0) + 1,
+                updatedAt: new Date().toISOString(),
+              };
+              await Promise.all([
+                firestoreRepository.saveCouponUsage(usageRecord),
+                firestoreRepository.saveCoupon(updatedCoupon),
+              ]);
+              setCouponUsages((prev) =>
+                prev.some((u) => u.id === usageRecord.id) ? prev : [usageRecord, ...prev]
+              );
+              setCoupons((prev) =>
+                prev.map((c) => (c.id === updatedCoupon.id ? updatedCoupon : c))
+              );
             }
-          })().catch(() => {});
-        }
-      }
+          }
 
-      pushToast(
-        `Order marked ${nextStatus.replace('_', ' ')}`,
-        targetOrder.orderRef,
-        nextStatus === 'verified' ? 'success' : 'info'
-      );
+          // 2. Send idempotent HTML purchase confirmation email ONLY when verified
+          if (emailSettings.automaticEmailsEnabled) {
+            const outcome = await dispatchOrderConfirmationEmail(updatedOrder, false, resolvedUrls);
+            if (outcome === 'failed') {
+              pushToast(
+                'Payment verified · Email pending',
+                'Configure sender credentials in Admin → Email Configuration to resend.',
+                'warning'
+              );
+            }
+          } else {
+            const notSentOrder: Order = { ...updatedOrder, emailDeliveryStatus: 'pending' };
+            await firestoreRepository.saveOrder(notSentOrder);
+            setOrders((prev) => prev.map((o) => (o.id === orderId ? notSentOrder : o)));
+            const logEntry: EmailLog = {
+              id: `el-${Date.now()}`,
+              recipient: targetOrder.customerEmail,
+              templateName: 'Purchase Confirmation & Drive Access',
+              subject: `Your Purchase Was Successful! — ${targetOrder.orderRef}`,
+              emailType: 'purchase_confirmation',
+              orderId: targetOrder.id,
+              orderRef: targetOrder.orderRef,
+              status: 'pending',
+              provider: `${emailSettings.provider.toUpperCase()} (Auto-email off)`,
+              sentAt: nowLabel,
+            };
+            await firestoreRepository.saveEmailLog(logEntry);
+            setEmailLogs((prev) => [logEntry, ...prev]);
+          }
+        }
+
+        setSyncStatus('saved');
+        pushToast(
+          `Order marked ${nextStatus.replace('_', ' ')}`,
+          targetOrder.orderRef,
+          nextStatus === 'verified' ? 'success' : 'info'
+        );
+      } catch (error) {
+        setSyncStatus('error');
+        pushToast(
+          'Order update failed — not saved',
+          error instanceof Error ? error.message.slice(0, 140) : 'Firestore write rejected',
+          'error'
+        );
+        throw error;
+      }
     },
     [
+      couponUsages,
       coupons,
       customers,
       dispatchOrderConfirmationEmail,
@@ -991,6 +1093,7 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       orders,
       pushToast,
       resolveAdminDeliveryUrl,
+      transactions,
     ]
   );
 
@@ -1180,24 +1283,34 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     async (id: string) => {
       const target = ebooks.find((b) => b.id === id);
       if (!target) return;
-      const next: Ebook = { ...target, status: target.status === 'published' ? 'draft' : 'published' };
+      const nextStatus: Ebook['status'] = target.status === 'published' ? 'draft' : 'published';
       await runSave(
-        () => firestoreRepository.saveEbook(next),
-        `eBook set to ${next.status}`,
-        next.title
+        () => firestoreRepository.updateEbookStatus(id, nextStatus),
+        `eBook set to ${nextStatus}`,
+        target.title
       );
-      setEbooks((prev) => prev.map((b) => (b.id === id ? next : b)));
+      setEbooks((prev) => prev.map((b) => (b.id === id ? { ...b, status: nextStatus } : b)));
     },
     [ebooks, runSave]
   );
 
-  const toggleCustomerStatus = useCallback((id: string) => {
-    setCustomers((prev) =>
-      prev.map((c) =>
-        c.id === id ? { ...c, status: c.status === 'active' ? 'suspended' : 'active' } : c
-      )
-    );
-  }, []);
+  const toggleCustomerStatus = useCallback(
+    async (id: string) => {
+      const target = customers.find((c) => c.id === id);
+      if (!target) return;
+      const nextStatus: CustomerUser['status'] =
+        target.status === 'active' ? 'suspended' : 'active';
+      await runSave(
+        () => firestoreRepository.updateCustomerStatus(id, nextStatus),
+        `Customer ${nextStatus}`,
+        target.email
+      );
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, status: nextStatus } : c))
+      );
+    },
+    [customers, runSave]
+  );
 
   const upsertCategory = useCallback(
     async (cat: Category) => {
@@ -1331,13 +1444,13 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     async (id: string) => {
       const target = gateways.find((g) => g.id === id);
       if (!target) return;
-      const next = { ...target, enabled: !target.enabled };
+      const nextEnabled = !target.enabled;
       await runSave(
-        () => firestoreRepository.saveGateway(next),
+        () => firestoreRepository.updateGatewayEnabled(id, nextEnabled),
         'Gateway availability updated',
         'Checkout reflects this change immediately'
       );
-      setGateways((prev) => prev.map((g) => (g.id === id ? next : g)));
+      setGateways((prev) => prev.map((g) => (g.id === id ? { ...g, enabled: nextEnabled } : g)));
     },
     [gateways, runSave]
   );
@@ -1413,13 +1526,13 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const appendEmailLog = useCallback(
     async (log: EmailLog) => {
-      setEmailLogs((prev) => [log, ...prev]);
-      setEmailSettings((prev) => ({ ...prev, lastActivityAt: log.sentAt }));
       if (isAdminAuthenticated) {
-        await firestoreRepository.saveEmailLog(log).catch(() => {});
+        await runSave(() => firestoreRepository.saveEmailLog(log));
       }
+      setEmailLogs((prev) => (prev.some((l) => l.id === log.id) ? prev : [log, ...prev]));
+      setEmailSettings((prev) => ({ ...prev, lastActivityAt: log.sentAt }));
     },
-    [isAdminAuthenticated]
+    [isAdminAuthenticated, runSave]
   );
 
   const sendDemoTestEmail = useCallback(
@@ -1467,27 +1580,12 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [isAdminAuthenticated]
   );
 
-  const resetDemoData = useCallback(() => {
-    storageAdapter.clearAll();
-    setCategories(INITIAL_CATEGORIES);
-    setEbooks(INITIAL_EBOOKS);
-    setCustomers(INITIAL_CUSTOMERS);
-    setOrders(INITIAL_ORDERS);
-    setDownloads(INITIAL_DOWNLOADS);
-    setGateways(INITIAL_GATEWAYS);
-    setTransactions(INITIAL_TRANSACTIONS);
-    setQrSettings(INITIAL_QR_SETTINGS);
-    setEmailSettings(INITIAL_EMAIL_SETTINGS);
-    setEmailTemplates(INITIAL_EMAIL_TEMPLATES);
-    setEmailLogs(INITIAL_EMAIL_LOGS);
-    setCoupons(INITIAL_COUPONS);
-    setCouponUsages([]);
-    setPopups([]);
-    setWebsiteSettings(INITIAL_WEBSITE_SETTINGS);
-    setAiHistory([]);
-    setCart([]);
-    pushToast('Local preview reset', 'Firestore database records were NOT deleted', 'info');
-  }, [pushToast]);
+  const resetDemoData = useCallback(async () => {
+    // NEVER restore stale factory INITIAL_* seed arrays over real Firestore data.
+    // Simply purge local browser cache and pull the latest saved records from Firestore.
+    storageAdapter.clearLegacyCatalogCache();
+    await refreshFromDatabase();
+  }, [refreshFromDatabase]);
 
   const value: NoteOrbitContextValue = {
     isAdminRoute,
@@ -1517,6 +1615,7 @@ export const NoteOrbitProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     logoutCustomer,
     logoutAdmin,
     seedCloudDatabase,
+    refreshFromDatabase,
     cloudSynced,
     syncStatus,
     categories,

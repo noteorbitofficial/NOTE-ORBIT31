@@ -4,6 +4,7 @@ import { useNoteOrbit } from '../../context/NoteOrbitContext';
 
 export const Footer: React.FC = () => {
   const { categories, navigateCustomer, websiteSettings } = useNoteOrbit();
+  const activeCategories = categories.filter((cat) => (cat.status ?? 'active') === 'active');
 
   return (
     <footer className="border-t border-[#E5D4C2] bg-[#1C172B] text-[#F5E8D9]">
@@ -54,7 +55,7 @@ export const Footer: React.FC = () => {
                   onClick={() => navigateCustomer('categories')}
                   className="hover:text-[#9CDAC3]"
                 >
-                  All 8 Categories
+                  All Categories
                 </button>
               </li>
               <li>
@@ -84,7 +85,7 @@ export const Footer: React.FC = () => {
               Curated Shelves
             </h3>
             <ul className="mt-4 space-y-2 text-sm text-[#C7BED8]">
-              {categories.map((cat) => (
+              {activeCategories.map((cat) => (
                 <li key={cat.id}>
                   <button
                     type="button"

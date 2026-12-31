@@ -15,6 +15,7 @@ import { authFetch } from '../../lib/firebase';
 import { firestoreRepository } from '../../services/firestoreRepository';
 import { formatInr } from '../../services/paymentAdapter';
 import { Ebook } from '../../types/noteorbit';
+import { compressImageToDataUrl } from '../../utils/imageCompress';
 import { BookCover } from '../shared/BookCover';
 
 function isValidDriveUrl(raw: string): boolean {
@@ -75,6 +76,10 @@ export const AdminEbooksView: React.FC = () => {
   const [driveUrlDraft, setDriveUrlDraft] = useState('');
   const [loadingDriveLink, setLoadingDriveLink] = useState(false);
   const [savingBook, setSavingBook] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Ebook | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [driveError, setDriveError] = useState('');
 
   const visible = ebooks.filter((b) =>
@@ -114,14 +119,48 @@ export const AdminEbooksView: React.FC = () => {
     }
   };
 
-  const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !editing) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setEditing((prev) => (prev ? { ...prev, coverImage: String(reader.result) } : prev));
-    };
-    reader.readAsDataURL(file);
+    setUploadingCover(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 640, 0.8);
+      setEditing((prev) => (prev ? { ...prev, coverImage: dataUrl } : prev));
+    } catch (err) {
+      pushToast('Cover upload failed', err instanceof Error ? err.message : 'Try another image', 'error');
+    } finally {
+      setUploadingCover(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleToggleStatus = async (bookId: string) => {
+    if (togglingId) return;
+    setTogglingId(bookId);
+    try {
+      await toggleEbookStatus(bookId);
+    } catch (err) {
+      pushToast('Status update failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteEbook(deleteTarget.id);
+      await firestoreRepository.deleteDeliveryLink(deleteTarget.id).catch(() => {});
+      await authFetch(`/api/admin/ebooks/${encodeURIComponent(deleteTarget.id)}/delivery-link`, {
+        method: 'DELETE',
+      }).catch(() => {});
+      setDeleteTarget(null);
+    } catch (err) {
+      pushToast('Delete failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleRemoveDriveUrl = async () => {
@@ -143,7 +182,7 @@ export const AdminEbooksView: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || savingBook || uploadingCover) return;
     setDriveError('');
 
     const trimmedDriveUrl = driveUrlDraft.trim();
@@ -289,12 +328,17 @@ export const AdminEbooksView: React.FC = () => {
                   <td className="px-4 py-3">
                     <button
                       type="button"
-                      onClick={() => toggleEbookStatus(book.id)}
-                      className={`text-xs font-semibold capitalize underline-offset-4 hover:underline ${
+                      disabled={togglingId === book.id}
+                      onClick={() => handleToggleStatus(book.id)}
+                      className={`text-xs font-semibold capitalize underline-offset-4 hover:underline disabled:opacity-50 ${
                         book.status === 'published' ? 'text-[#1FAA7F]' : 'text-amber-700'
                       }`}
                     >
-                      {book.status === 'published' ? 'Published' : 'Draft'}
+                      {togglingId === book.id
+                        ? 'Updating…'
+                        : book.status === 'published'
+                        ? 'Published'
+                        : 'Draft'}
                     </button>
                   </td>
                   <td className="px-5 py-3 text-right">
@@ -309,13 +353,7 @@ export const AdminEbooksView: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          deleteEbook(book.id);
-                          firestoreRepository.deleteDeliveryLink(book.id).catch(() => {});
-                          authFetch(`/api/admin/ebooks/${encodeURIComponent(book.id)}/delivery-link`, {
-                            method: 'DELETE',
-                          }).catch(() => {});
-                        }}
+                        onClick={() => setDeleteTarget(book)}
                         className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
                         aria-label={`Delete ${book.title}`}
                       >
@@ -430,12 +468,34 @@ export const AdminEbooksView: React.FC = () => {
 
               {/* Cover Upload */}
               <div className="rounded-xl border border-[#E5D4C2] bg-[#FAF6F0] p-3 sm:col-span-2">
-                <p className="text-xs font-semibold text-[#554E63]">Cover Image (Preview Upload)</p>
-                <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5D4C2] bg-white px-3 py-1.5 text-xs font-semibold text-[#1C172B] hover:border-[#5D4B8A]">
-                  <Upload className="h-3.5 w-3.5 text-[#5D4B8A]" />
-                  <span>Upload Cover</span>
-                  <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
-                </label>
+                <p className="text-xs font-semibold text-[#554E63]">Cover Image (Compressed for Database Storage)</p>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  {editing.coverImage && (
+                    <img
+                      src={editing.coverImage}
+                      alt="Cover preview"
+                      className="h-14 w-11 rounded border border-[#E5D4C2] object-cover"
+                    />
+                  )}
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5D4C2] bg-white px-3 py-1.5 text-xs font-semibold text-[#1C172B] hover:border-[#5D4B8A]">
+                    {uploadingCover ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#5D4B8A]" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5 text-[#5D4B8A]" />
+                    )}
+                    <span>{uploadingCover ? 'Compressing…' : 'Upload Cover'}</span>
+                    <input type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
+                  </label>
+                  {editing.coverImage && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ ...editing, coverImage: undefined })}
+                      className="text-xs font-semibold text-rose-600 hover:underline"
+                    >
+                      Remove Cover
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Google Drive URL Input (Private — never exposed before verified purchase!) */}
@@ -541,7 +601,7 @@ export const AdminEbooksView: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={savingBook}
+                disabled={savingBook || uploadingCover}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#5D4B8A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#4E3D7A] disabled:opacity-60"
               >
                 {savingBook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -549,6 +609,38 @@ export const AdminEbooksView: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-[#1C172B]/55" onClick={() => !deleting && setDeleteTarget(null)} />
+          <div className="relative w-full max-w-sm rounded-2xl border border-[#E5D4C2] bg-white p-6 shadow-2xl">
+            <h2 className="text-lg font-extrabold text-[#1C172B]">Delete eBook?</h2>
+            <p className="mt-2 text-xs text-[#554E63]">
+              Permanently delete <strong>{deleteTarget.title}</strong> and remove its private Google Drive delivery URL? Existing customer orders are preserved.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-[#E5D4C2] px-4 py-2 text-xs font-semibold text-[#1C172B] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{deleting ? 'Deleting…' : 'Delete Permanently'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

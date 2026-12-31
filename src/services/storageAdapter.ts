@@ -19,6 +19,21 @@ export const storageAdapter = {
     }
   },
 
+  clearLegacyCatalogCache(): void {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith(STORAGE_PREFIX) && key !== `${STORAGE_PREFIX}cart`) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => window.localStorage.removeItem(key));
+    } catch {
+      // Ignore storage access errors
+    }
+  },
+
   clearAll(): void {
     try {
       const keysToRemove: string[] = [];

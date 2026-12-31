@@ -1,23 +1,52 @@
-import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Upload, XCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Loader2, Upload, XCircle } from 'lucide-react';
 import { useNoteOrbit } from '../../context/NoteOrbitContext';
 import { formatInr } from '../../services/paymentAdapter';
+import { compressImageToDataUrl } from '../../utils/imageCompress';
 import { QrCodeGraphic } from '../shared/QrCodeGraphic';
 
 export const AdminQrPaymentsView: React.FC = () => {
-  const { qrSettings, updateQrSettings, orders, reconcileOrderPayment } = useNoteOrbit();
+  const { qrSettings, updateQrSettings, orders, reconcileOrderPayment, pushToast } = useNoteOrbit();
   const [draft, setDraft] = useState(qrSettings);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!dirty) {
+      setDraft(qrSettings);
+    }
+  }, [qrSettings, dirty]);
 
   const qrOrders = orders.filter((o) => o.paymentMethodType === 'upi_qr');
 
-  const handleQrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setDraft((prev) => ({ ...prev, customQrImageUrl: String(reader.result) }));
-    };
-    reader.readAsDataURL(file);
+    setUploading(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 480, 0.85);
+      setDraft((prev) => ({ ...prev, customQrImageUrl: dataUrl }));
+      setDirty(true);
+    } catch (err) {
+      pushToast('QR upload failed', err instanceof Error ? err.message : 'Try another image', 'error');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleReconcile = async (orderId: string, status: 'verified' | 'failed', ref: string) => {
+    if (reconcilingId) return;
+    setReconcilingId(orderId);
+    try {
+      await reconcileOrderPayment(orderId, status, ref);
+    } catch (err) {
+      pushToast('Reconciliation failed', err instanceof Error ? err.message : 'Try again', 'error');
+    } finally {
+      setReconcilingId(null);
+    }
   };
 
   return (
@@ -38,9 +67,16 @@ export const AdminQrPaymentsView: React.FC = () => {
 
       <div className="grid gap-6 lg:grid-cols-12">
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            updateQrSettings(draft);
+            if (saving) return;
+            setSaving(true);
+            try {
+              await updateQrSettings(draft);
+              setDirty(false);
+            } finally {
+              setSaving(false);
+            }
           }}
           className="space-y-4 rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-7"
         >
@@ -50,7 +86,10 @@ export const AdminQrPaymentsView: React.FC = () => {
               <input
                 type="checkbox"
                 checked={draft.enabled}
-                onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+                onChange={(e) => {
+                  setDraft({ ...draft, enabled: e.target.checked });
+                  setDirty(true);
+                }}
               />
               Enable at Checkout
             </label>
@@ -62,7 +101,10 @@ export const AdminQrPaymentsView: React.FC = () => {
               <input
                 required
                 value={draft.merchantUpiId}
-                onChange={(e) => setDraft({ ...draft, merchantUpiId: e.target.value })}
+                onChange={(e) => {
+                  setDraft({ ...draft, merchantUpiId: e.target.value });
+                  setDirty(true);
+                }}
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 font-mono text-xs font-normal text-[#1C172B]"
               />
             </label>
@@ -71,7 +113,10 @@ export const AdminQrPaymentsView: React.FC = () => {
               <input
                 required
                 value={draft.merchantDisplayName}
-                onChange={(e) => setDraft({ ...draft, merchantDisplayName: e.target.value })}
+                onChange={(e) => {
+                  setDraft({ ...draft, merchantDisplayName: e.target.value });
+                  setDirty(true);
+                }}
                 className="mt-1 h-10 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3 text-sm font-normal text-[#1C172B]"
               />
             </label>
@@ -82,21 +127,31 @@ export const AdminQrPaymentsView: React.FC = () => {
             <textarea
               rows={3}
               value={draft.instructions}
-              onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+              onChange={(e) => {
+                setDraft({ ...draft, instructions: e.target.value });
+                setDirty(true);
+              }}
               className="mt-1 w-full rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] p-3 text-sm font-normal text-[#1C172B]"
             />
           </label>
 
           <div className="flex flex-wrap items-center gap-4">
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#E5D4C2] bg-[#FAF6F0] px-3.5 py-2 text-xs font-semibold text-[#1C172B] hover:border-[#5D4B8A]">
-              <Upload className="h-3.5 w-3.5 text-[#5D4B8A]" />
-              <span>Upload Custom QR Image</span>
+              {uploading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#5D4B8A]" />
+              ) : (
+                <Upload className="h-3.5 w-3.5 text-[#5D4B8A]" />
+              )}
+              <span>{uploading ? 'Compressing…' : 'Upload Custom QR Image'}</span>
               <input type="file" accept="image/*" onChange={handleQrUpload} className="hidden" />
             </label>
             {draft.customQrImageUrl && (
               <button
                 type="button"
-                onClick={() => setDraft({ ...draft, customQrImageUrl: '' })}
+                onClick={() => {
+                  setDraft({ ...draft, customQrImageUrl: '' });
+                  setDirty(true);
+                }}
                 className="text-xs font-semibold text-rose-600 hover:underline"
               >
                 Remove Custom Image
@@ -106,18 +161,26 @@ export const AdminQrPaymentsView: React.FC = () => {
               <input
                 type="checkbox"
                 checked={draft.requireUtrInput}
-                onChange={(e) => setDraft({ ...draft, requireUtrInput: e.target.checked })}
+                onChange={(e) => {
+                  setDraft({ ...draft, requireUtrInput: e.target.checked });
+                  setDirty(true);
+                }}
               />
               Require 12-digit UTR input
             </label>
           </div>
 
-          <button
-            type="submit"
-            className="rounded-lg bg-[#5D4B8A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#4E3D7A]"
-          >
-            Save QR Settings
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={saving || uploading}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#5D4B8A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#4E3D7A] disabled:opacity-60"
+            >
+              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{saving ? 'Saving…' : 'Save QR Settings'}</span>
+            </button>
+            {dirty && <span className="text-xs font-semibold text-amber-700">Unsaved changes</span>}
+          </div>
         </form>
 
         <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E5D4C2] bg-white p-6 text-center lg:col-span-5">
@@ -190,16 +253,22 @@ export const AdminQrPaymentsView: React.FC = () => {
                       <div className="inline-flex gap-1.5">
                         <button
                           type="button"
-                          onClick={() => reconcileOrderPayment(o.id, 'verified', o.transactionRef)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#1FAA7F] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#18916C]"
+                          disabled={reconcilingId === o.id}
+                          onClick={() => handleReconcile(o.id, 'verified', o.transactionRef)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#1FAA7F] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#18916C] disabled:opacity-60"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {reconcilingId === o.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
                           <span>Verify &amp; Deliver</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => reconcileOrderPayment(o.id, 'failed', o.transactionRef)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700"
+                          disabled={reconcilingId === o.id}
+                          onClick={() => handleReconcile(o.id, 'failed', o.transactionRef)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 disabled:opacity-60"
                         >
                           <XCircle className="h-3.5 w-3.5" />
                           <span>Reject</span>

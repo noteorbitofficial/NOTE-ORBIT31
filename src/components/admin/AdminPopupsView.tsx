@@ -32,6 +32,7 @@ export const AdminPopupsView: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PopupBanner | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const openCreate = () => {
     setFormError('');
@@ -466,7 +467,7 @@ export const AdminPopupsView: React.FC = () => {
       {/* Delete Confirmation */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-[#1C172B]/55" onClick={() => setDeleteTarget(null)} />
+          <div className="fixed inset-0 bg-[#1C172B]/55" onClick={() => !deleting && setDeleteTarget(null)} />
           <div className="relative w-full max-w-sm rounded-2xl border border-[#E5D4C2] bg-white p-6 shadow-2xl">
             <h2 className="text-lg font-extrabold text-[#1C172B]">Delete Popup?</h2>
             <p className="mt-2 text-xs text-[#554E63]">
@@ -475,20 +476,31 @@ export const AdminPopupsView: React.FC = () => {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-lg border border-[#E5D4C2] px-4 py-2 text-xs font-semibold"
+                className="rounded-lg border border-[#E5D4C2] px-4 py-2 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={deleting}
                 onClick={async () => {
-                  await deletePopup(deleteTarget.id);
-                  setDeleteTarget(null);
+                  if (deleting) return;
+                  setDeleting(true);
+                  try {
+                    await deletePopup(deleteTarget.id);
+                    setDeleteTarget(null);
+                  } catch (err) {
+                    pushToast('Delete failed', err instanceof Error ? err.message : 'Try again', 'error');
+                  } finally {
+                    setDeleting(false);
+                  }
                 }}
-                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
               >
-                Delete
+                {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{deleting ? 'Deleting…' : 'Delete'}</span>
               </button>
             </div>
           </div>

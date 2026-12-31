@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Bar,
   BarChart,
@@ -10,15 +10,42 @@ import {
 } from 'recharts';
 import { ArrowRight } from 'lucide-react';
 import { useNoteOrbit } from '../../context/NoteOrbitContext';
-import { REVENUE_CHART_DATA } from '../../data/seedData';
 import { formatInr } from '../../services/paymentAdapter';
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const AdminDashboardHome: React.FC = () => {
   const { ebooks, orders, customers, gateways, setAdminSection } = useNoteOrbit();
 
-  const verifiedRevenue = orders
-    .filter((o) => o.paymentStatus === 'verified')
-    .reduce((sum, o) => sum + o.totalInr, 0);
+  const verifiedOrders = useMemo(
+    () => orders.filter((o) => o.paymentStatus === 'verified'),
+    [orders]
+  );
+
+  const verifiedRevenue = useMemo(
+    () => verifiedOrders.reduce((sum, o) => sum + o.totalInr, 0),
+    [verifiedOrders]
+  );
+
+  const monthlyRevenueData = useMemo(() => {
+    const buckets = new Map<string, { label: string; revenue: number; orderKey: string }>();
+    for (const order of verifiedOrders) {
+      const dateStr = order.createdAt?.slice(0, 7); // YYYY-MM
+      if (!dateStr || !/^\d{4}-\d{2}$/.test(dateStr)) continue;
+      const monthIdx = Number(dateStr.slice(5, 7)) - 1;
+      const label = `${MONTH_LABELS[monthIdx] ?? dateStr.slice(5, 7)} ${dateStr.slice(2, 4)}`;
+      const existing = buckets.get(dateStr) ?? { label, revenue: 0, orderKey: dateStr };
+      existing.revenue += order.totalInr;
+      buckets.set(dateStr, existing);
+    }
+    const sorted = Array.from(buckets.values()).sort((a, b) => a.orderKey.localeCompare(b.orderKey));
+    if (sorted.length > 0) {
+      return sorted.slice(-6).map((b) => ({ month: b.label, revenue: b.revenue }));
+    }
+    const now = new Date();
+    return [{ month: `${MONTH_LABELS[now.getMonth()]} ${String(now.getFullYear()).slice(2)}`, revenue: 0 }];
+  }, [verifiedOrders]);
+
   const pendingOrders = orders.filter((o) => o.paymentStatus === 'pending_verification').length;
   const publishedCount = ebooks.filter((b) => b.status === 'published').length;
   const activeGateways = gateways.filter((g) => g.enabled).length;
@@ -35,7 +62,7 @@ export const AdminDashboardHome: React.FC = () => {
             Marketplace Overview
           </h1>
           <p className="text-sm text-[#554E63]">
-            Demo metrics combined with live local actions from your storefront & admin console.
+            Live metrics aggregated directly from your database records.
           </p>
         </div>
         <button
@@ -51,12 +78,12 @@ export const AdminDashboardHome: React.FC = () => {
       {/* 4 KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-[#E5D4C2] bg-white p-5">
-          <p className="text-xs font-semibold text-[#787085]">Verified Revenue (Demo)</p>
+          <p className="text-xs font-semibold text-[#787085]">Verified Revenue</p>
           <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-[#1C172B]">
-            {formatInr(verifiedRevenue + 115253)}
+            {formatInr(verifiedRevenue)}
           </p>
           <p className="mt-1 text-xs font-medium text-[#1FAA7F]">
-            Live verified orders: {formatInr(verifiedRevenue)}
+            {verifiedOrders.length} verified order{verifiedOrders.length === 1 ? '' : 's'}
           </p>
         </div>
         <div className="rounded-2xl border border-[#E5D4C2] bg-white p-5">
@@ -92,21 +119,21 @@ export const AdminDashboardHome: React.FC = () => {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-extrabold text-[#1C172B]">
-                Monthly Revenue (INR — Sample Data)
+                Monthly Verified Revenue (INR)
               </h2>
-              <p className="text-xs text-[#787085]">Jul – Dec 2026 trajectory</p>
+              <p className="text-xs text-[#787085]">Aggregated from verified orders</p>
             </div>
           </div>
           <div className="mt-5 h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={REVENUE_CHART_DATA}>
+              <BarChart data={monthlyRevenueData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5D4C2" vertical={false} />
                 <XAxis dataKey="month" tick={{ fill: '#554E63', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis
                   tick={{ fill: '#554E63', fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
-                  tickFormatter={(v) => `₹${Math.round(v / 1000)}k`}
+                  tickFormatter={(v) => (v >= 1000 ? `₹${Math.round(v / 1000)}k` : `₹${v}`)}
                 />
                 <Tooltip
                   formatter={(value) => [formatInr(Number(value ?? 0)), 'Revenue']}
@@ -124,7 +151,7 @@ export const AdminDashboardHome: React.FC = () => {
 
         <div className="rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-4">
           <h2 className="text-base font-extrabold text-[#1C172B]">Payment Statistics</h2>
-          <p className="text-xs text-[#787085]">Gateway breakdown (demo totals)</p>
+          <p className="text-xs text-[#787085]">Live gateway totals</p>
           <div className="mt-5 space-y-4">
             {gateways.map((gw) => (
               <div key={gw.id} className="space-y-1.5">

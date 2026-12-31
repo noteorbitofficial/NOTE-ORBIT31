@@ -8,6 +8,7 @@ import {
   onSnapshot,
   query,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
   type Unsubscribe,
@@ -42,8 +43,21 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 }
 
 export const firestoreRepository = {
+  async isCatalogInitialized(): Promise<boolean> {
+    try {
+      const [metaSnap, webSnap] = await Promise.all([
+        getDoc(doc(db, 'system_meta', 'catalog_seeded')).catch(() => null),
+        getDoc(doc(db, 'website_settings', 'default')).catch(() => null),
+      ]);
+      return Boolean((metaSnap && metaSnap.exists()) || (webSnap && webSnap.exists()));
+    } catch {
+      return false;
+    }
+  },
+
   // ---- Public Storefront Reads (bounded, quota-efficient) ----
   async fetchPublicCatalog(): Promise<{
+    initialized: boolean;
     categories: Category[];
     ebooks: Ebook[];
     gateways: PaymentGateway[];
@@ -53,7 +67,8 @@ export const firestoreRepository = {
     qrSettings: QrPaymentSettings | null;
   }> {
     try {
-      const [catSnap, ebookSnap, gwSnap, couponSnap, popupSnap, webSnap, qrSnap] = await Promise.all([
+      const [metaSnap, catSnap, ebookSnap, gwSnap, couponSnap, popupSnap, webSnap, qrSnap] = await Promise.all([
+        getDoc(doc(db, 'system_meta', 'catalog_seeded')).catch(() => null),
         getDocs(query(collection(db, 'categories'), limit(100))),
         getDocs(query(collection(db, 'ebooks'), where('status', '==', 'published'), limit(150))),
         getDocs(query(collection(db, 'payment_gateways'), where('enabled', '==', true), limit(25))),
@@ -63,10 +78,22 @@ export const firestoreRepository = {
         getDoc(doc(db, 'qr_settings', 'default')),
       ]);
 
+      const initialized = Boolean(
+        (metaSnap && metaSnap.exists()) ||
+          webSnap.exists() ||
+          !catSnap.empty ||
+          !ebookSnap.empty
+      );
+
       return {
-        categories: catSnap.docs.map((d) => d.data() as Category),
+        initialized,
+        categories: catSnap.docs
+          .map((d) => d.data() as Category)
+          .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)),
         ebooks: ebookSnap.docs.map((d) => d.data() as Ebook),
-        gateways: gwSnap.docs.map((d) => d.data() as PaymentGateway),
+        gateways: gwSnap.docs
+          .map((d) => d.data() as PaymentGateway)
+          .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)),
         coupons: couponSnap.docs.map((d) => d.data() as Coupon),
         popups: popupSnap.docs.map((d) => d.data() as PopupBanner),
         websiteSettings: webSnap.exists() ? (webSnap.data() as WebsiteSettings) : null,
@@ -85,22 +112,25 @@ export const firestoreRepository = {
     onPopups?: (items: PopupBanner[]) => void;
     onWebsiteSettings?: (settings: WebsiteSettings) => void;
     onQrSettings?: (settings: QrPaymentSettings) => void;
+    onError?: (path: string, error: unknown) => void;
   }): Unsubscribe {
     const unsubs: Unsubscribe[] = [];
+    const report = (path: string) => (err: unknown) => {
+      console.error(`[Firestore live sync error: ${path}]`, err);
+      callbacks.onError?.(path, err);
+    };
     if (callbacks.onCategories) {
       unsubs.push(
         onSnapshot(
           query(collection(db, 'categories'), limit(100)),
           (snap) => {
-            if (!snap.empty) {
-              callbacks.onCategories?.(
-                snap.docs
-                  .map((d) => d.data() as Category)
-                  .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
-              );
-            }
+            callbacks.onCategories?.(
+              snap.docs
+                .map((d) => d.data() as Category)
+                .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+            );
           },
-          () => {}
+          report('categories')
         )
       );
     }
@@ -109,11 +139,9 @@ export const firestoreRepository = {
         onSnapshot(
           query(collection(db, 'ebooks'), where('status', '==', 'published'), limit(150)),
           (snap) => {
-            if (!snap.empty) {
-              callbacks.onEbooks?.(snap.docs.map((d) => d.data() as Ebook));
-            }
+            callbacks.onEbooks?.(snap.docs.map((d) => d.data() as Ebook));
           },
-          () => {}
+          report('ebooks')
         )
       );
     }
@@ -122,11 +150,13 @@ export const firestoreRepository = {
         onSnapshot(
           query(collection(db, 'payment_gateways'), where('enabled', '==', true), limit(25)),
           (snap) => {
-            if (!snap.empty) {
-              callbacks.onGateways?.(snap.docs.map((d) => d.data() as PaymentGateway));
-            }
+            callbacks.onGateways?.(
+              snap.docs
+                .map((d) => d.data() as PaymentGateway)
+                .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+            );
           },
-          () => {}
+          report('payment_gateways')
         )
       );
     }
@@ -137,7 +167,7 @@ export const firestoreRepository = {
           (snap) => {
             callbacks.onCoupons?.(snap.docs.map((d) => d.data() as Coupon));
           },
-          () => {}
+          report('coupons')
         )
       );
     }
@@ -148,7 +178,7 @@ export const firestoreRepository = {
           (snap) => {
             callbacks.onPopups?.(snap.docs.map((d) => d.data() as PopupBanner));
           },
-          () => {}
+          report('popups')
         )
       );
     }
@@ -161,7 +191,7 @@ export const firestoreRepository = {
               callbacks.onWebsiteSettings?.(snap.data() as WebsiteSettings);
             }
           },
-          () => {}
+          report('website_settings/default')
         )
       );
     }
@@ -174,10 +204,162 @@ export const firestoreRepository = {
               callbacks.onQrSettings?.(snap.data() as QrPaymentSettings);
             }
           },
-          () => {}
+          report('qr_settings/default')
         )
       );
     }
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  },
+
+  // Real-time listeners for the full Admin Workspace so edits/deletions stay synced across all tabs & devices
+  subscribeAdminWorkspace(callbacks: {
+    onCategories: (items: Category[]) => void;
+    onEbooks: (items: Ebook[]) => void;
+    onCustomers: (items: CustomerUser[]) => void;
+    onOrders: (items: Order[]) => void;
+    onGateways: (items: PaymentGateway[]) => void;
+    onTransactions: (items: PaymentTransaction[]) => void;
+    onCoupons: (items: Coupon[]) => void;
+    onCouponUsages: (items: CouponUsage[]) => void;
+    onPopups: (items: PopupBanner[]) => void;
+    onWebsiteSettings: (settings: WebsiteSettings) => void;
+    onQrSettings: (settings: QrPaymentSettings) => void;
+    onEmailSettings: (settings: EmailSettings) => void;
+    onEmailTemplates: (items: EmailTemplate[]) => void;
+    onEmailLogs: (items: EmailLog[]) => void;
+    onAiHistory: (items: AiGenerationRecord[]) => void;
+    onError?: (path: string, error: unknown) => void;
+  }): Unsubscribe {
+    const report = (path: string) => (err: unknown) => {
+      console.error(`[Firestore admin sync error: ${path}]`, err);
+      callbacks.onError?.(path, err);
+    };
+    const unsubs: Unsubscribe[] = [
+      onSnapshot(
+        query(collection(db, 'categories'), limit(100)),
+        (s) =>
+          callbacks.onCategories(
+            s.docs
+              .map((d) => d.data() as Category)
+              .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+          ),
+        report('categories')
+      ),
+      onSnapshot(
+        query(collection(db, 'ebooks'), limit(200)),
+        (s) => callbacks.onEbooks(s.docs.map((d) => d.data() as Ebook)),
+        report('ebooks')
+      ),
+      onSnapshot(
+        query(collection(db, 'users'), limit(100)),
+        (s) =>
+          callbacks.onCustomers(
+            s.docs.map((d) => {
+              const raw = d.data() as CustomerUser & { uid?: string };
+              return { ...raw, id: raw.id || raw.uid || d.id };
+            })
+          ),
+        report('users')
+      ),
+      onSnapshot(
+        query(collection(db, 'orders'), limit(100)),
+        (s) =>
+          callbacks.onOrders(
+            s.docs
+              .map((d) => d.data() as Order)
+              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          ),
+        report('orders')
+      ),
+      onSnapshot(
+        query(collection(db, 'payment_gateways'), limit(50)),
+        (s) =>
+          callbacks.onGateways(
+            s.docs
+              .map((d) => d.data() as PaymentGateway)
+              .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
+          ),
+        report('payment_gateways')
+      ),
+      onSnapshot(
+        query(collection(db, 'payment_transactions'), limit(100)),
+        (s) =>
+          callbacks.onTransactions(
+            s.docs
+              .map((d) => d.data() as PaymentTransaction)
+              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          ),
+        report('payment_transactions')
+      ),
+      onSnapshot(
+        query(collection(db, 'coupons'), limit(100)),
+        (s) => callbacks.onCoupons(s.docs.map((d) => d.data() as Coupon)),
+        report('coupons')
+      ),
+      onSnapshot(
+        query(collection(db, 'coupon_usages'), limit(200)),
+        (s) =>
+          callbacks.onCouponUsages(
+            s.docs
+              .map((d) => d.data() as CouponUsage)
+              .sort((a, b) => (b.usedAt || '').localeCompare(a.usedAt || ''))
+          ),
+        report('coupon_usages')
+      ),
+      onSnapshot(
+        query(collection(db, 'popups'), limit(50)),
+        (s) => callbacks.onPopups(s.docs.map((d) => d.data() as PopupBanner)),
+        report('popups')
+      ),
+      onSnapshot(
+        doc(db, 'website_settings', 'default'),
+        (s) => {
+          if (s.exists()) callbacks.onWebsiteSettings(s.data() as WebsiteSettings);
+        },
+        report('website_settings/default')
+      ),
+      onSnapshot(
+        doc(db, 'qr_settings', 'default'),
+        (s) => {
+          if (s.exists()) callbacks.onQrSettings(s.data() as QrPaymentSettings);
+        },
+        report('qr_settings/default')
+      ),
+      onSnapshot(
+        doc(db, 'email_settings', 'default'),
+        (s) => {
+          if (s.exists()) callbacks.onEmailSettings(s.data() as EmailSettings);
+        },
+        report('email_settings/default')
+      ),
+      onSnapshot(
+        query(collection(db, 'email_templates'), limit(20)),
+        (s) => callbacks.onEmailTemplates(s.docs.map((d) => d.data() as EmailTemplate)),
+        report('email_templates')
+      ),
+      onSnapshot(
+        query(collection(db, 'email_logs'), limit(200)),
+        (s) =>
+          callbacks.onEmailLogs(
+            s.docs
+              .map((d) => d.data() as EmailLog)
+              .sort((a, b) => (b.sentAt || '').localeCompare(a.sentAt || ''))
+          ),
+        report('email_logs')
+      ),
+      onSnapshot(
+        query(collection(db, 'ai_generations'), limit(50)),
+        (s) =>
+          callbacks.onAiHistory(
+            s.docs
+              .map((d) => d.data() as AiGenerationRecord)
+              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          ),
+        report('ai_generations')
+      ),
+    ];
     return () => {
       unsubs.forEach((fn) => fn());
     };
@@ -255,6 +437,18 @@ export const firestoreRepository = {
         }),
         { merge: true }
       );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async updateCustomerStatus(uid: string, status: 'active' | 'suspended'): Promise<void> {
+    const path = `users/${uid}`;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        status,
+        updatedAt: new Date().toISOString(),
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -434,6 +628,14 @@ export const firestoreRepository = {
     }
   },
 
+  async updateEbookStatus(id: string, status: 'published' | 'draft'): Promise<void> {
+    try {
+      await updateDoc(doc(db, 'ebooks', id), { status });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `ebooks/${id}`);
+    }
+  },
+
   async saveDeliveryLink(ebookId: string, googleDriveUrl: string): Promise<void> {
     try {
       await setDoc(doc(db, 'ebook_delivery_links', ebookId), {
@@ -516,6 +718,14 @@ export const firestoreRepository = {
       await deleteDoc(doc(db, 'payment_gateways', id));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `payment_gateways/${id}`);
+    }
+  },
+
+  async updateGatewayEnabled(id: string, enabled: boolean): Promise<void> {
+    try {
+      await updateDoc(doc(db, 'payment_gateways', id), { enabled });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `payment_gateways/${id}`);
     }
   },
 
@@ -621,7 +831,8 @@ export const firestoreRepository = {
     }
   },
 
-  // Explicit admin-triggered seeding (never auto-runs on mount)
+  // One-time safe initializer for brand-new empty Firestore databases.
+  // NEVER overwrites existing edits and NEVER restores deleted categories/eBooks/gateways/coupons.
   async seedInitialData(params: {
     categories: Category[];
     ebooks: Ebook[];
@@ -631,8 +842,12 @@ export const firestoreRepository = {
     websiteSettings: WebsiteSettings;
     emailSettings: EmailSettings;
     emailTemplates: EmailTemplate[];
-  }): Promise<void> {
+  }): Promise<{ alreadyInitialized: boolean }> {
     try {
+      const already = await this.isCatalogInitialized();
+      if (already) {
+        return { alreadyInitialized: true };
+      }
       const batch = writeBatch(db);
       params.categories.forEach((c) =>
         batch.set(doc(db, 'categories', c.id), stripUndefined(c as unknown as Record<string, unknown>))
@@ -652,7 +867,12 @@ export const firestoreRepository = {
       params.emailTemplates.forEach((t) =>
         batch.set(doc(db, 'email_templates', t.id), stripUndefined(t as unknown as Record<string, unknown>))
       );
+      batch.set(doc(db, 'system_meta', 'catalog_seeded'), {
+        seededAt: new Date().toISOString(),
+        version: 1,
+      });
       await batch.commit();
+      return { alreadyInitialized: false };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'seed_initial_data');
     }
