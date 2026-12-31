@@ -1,0 +1,232 @@
+import React from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { ArrowRight } from 'lucide-react';
+import { useNoteOrbit } from '../../context/NoteOrbitContext';
+import { REVENUE_CHART_DATA } from '../../data/seedData';
+import { formatInr } from '../../services/paymentAdapter';
+
+export const AdminDashboardHome: React.FC = () => {
+  const { ebooks, orders, customers, gateways, setAdminSection } = useNoteOrbit();
+
+  const verifiedRevenue = orders
+    .filter((o) => o.paymentStatus === 'verified')
+    .reduce((sum, o) => sum + o.totalInr, 0);
+  const pendingOrders = orders.filter((o) => o.paymentStatus === 'pending_verification').length;
+  const publishedCount = ebooks.filter((b) => b.status === 'published').length;
+  const activeGateways = gateways.filter((g) => g.enabled).length;
+
+  const popularBooks = [...ebooks]
+    .sort((a, b) => b.salesCount - a.salesCount)
+    .slice(0, 4);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#1C172B]">
+            Marketplace Overview
+          </h1>
+          <p className="text-sm text-[#554E63]">
+            Demo metrics combined with live local actions from your storefront & admin console.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setAdminSection('gateways')}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#5D4B8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4E3D7A]"
+        >
+          <span>Manage Payment Gateways ({activeGateways} Active)</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* 4 KPI Strip */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-5">
+          <p className="text-xs font-semibold text-[#787085]">Verified Revenue (Demo)</p>
+          <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-[#1C172B]">
+            {formatInr(verifiedRevenue + 115253)}
+          </p>
+          <p className="mt-1 text-xs font-medium text-[#1FAA7F]">
+            Live verified orders: {formatInr(verifiedRevenue)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-5">
+          <p className="text-xs font-semibold text-[#787085]">Total Orders</p>
+          <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-[#1C172B]">
+            {orders.length}
+          </p>
+          <p className="mt-1 text-xs font-medium text-amber-700">
+            {pendingOrders} pending verification
+          </p>
+        </div>
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-5">
+          <p className="text-xs font-semibold text-[#787085]">Customers</p>
+          <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-[#1C172B]">
+            {customers.length}
+          </p>
+          <p className="mt-1 text-xs text-[#554E63]">Active reader accounts</p>
+        </div>
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-5">
+          <p className="text-xs font-semibold text-[#787085]">Catalog eBooks</p>
+          <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-[#1C172B]">
+            {ebooks.length}
+          </p>
+          <p className="mt-1 text-xs text-[#554E63]">
+            {publishedCount} published · {ebooks.length - publishedCount} draft
+          </p>
+        </div>
+      </div>
+
+      {/* Sales Analytics Chart & Payment Stats */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-8">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-extrabold text-[#1C172B]">
+                Monthly Revenue (INR — Sample Data)
+              </h2>
+              <p className="text-xs text-[#787085]">Jul – Dec 2026 trajectory</p>
+            </div>
+          </div>
+          <div className="mt-5 h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={REVENUE_CHART_DATA}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5D4C2" vertical={false} />
+                <XAxis dataKey="month" tick={{ fill: '#554E63', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <YAxis
+                  tick={{ fill: '#554E63', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => `₹${Math.round(v / 1000)}k`}
+                />
+                <Tooltip
+                  formatter={(value) => [formatInr(Number(value ?? 0)), 'Revenue']}
+                  contentStyle={{
+                    borderRadius: '12px',
+                    border: '1px solid #E5D4C2',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar dataKey="revenue" fill="#5D4B8A" radius={[8, 8, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-4">
+          <h2 className="text-base font-extrabold text-[#1C172B]">Payment Statistics</h2>
+          <p className="text-xs text-[#787085]">Gateway breakdown (demo totals)</p>
+          <div className="mt-5 space-y-4">
+            {gateways.map((gw) => (
+              <div key={gw.id} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className="text-[#1C172B]">
+                    {gw.displayName} {gw.enabled ? '' : '(Disabled)'}
+                  </span>
+                  <span className="font-mono tabular-nums text-[#554E63]">
+                    {gw.successfulCount}/{gw.transactionCount} ok
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5E8D9]">
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width:
+                        gw.transactionCount > 0
+                          ? `${Math.round((gw.successfulCount / gw.transactionCount) * 100)}%`
+                          : '0%',
+                      backgroundColor: gw.enabled ? '#1FAA7F' : '#B5ABC8',
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Recent Orders & Popular Products */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="overflow-x-auto rounded-2xl border border-[#E5D4C2] bg-white lg:col-span-8">
+          <div className="flex items-center justify-between border-b border-[#E5D4C2] px-6 py-4">
+            <h2 className="text-base font-extrabold text-[#1C172B]">Recent Orders</h2>
+            <button
+              type="button"
+              onClick={() => setAdminSection('orders')}
+              className="text-xs font-semibold text-[#5D4B8A] hover:underline"
+            >
+              View all
+            </button>
+          </div>
+          <table className="w-full min-w-[560px] text-left text-sm">
+            <thead className="bg-[#FAF6F0] text-xs font-semibold text-[#554E63]">
+              <tr>
+                <th className="px-6 py-3">Order</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Gateway</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-6 py-3">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E5D4C2]">
+              {orders.slice(0, 5).map((o) => (
+                <tr key={o.id} className="hover:bg-[#FAF6F0]/60">
+                  <td className="px-6 py-3 font-mono text-xs font-semibold">{o.orderRef}</td>
+                  <td className="px-4 py-3 text-xs">{o.customerName}</td>
+                  <td className="px-4 py-3 text-xs text-[#554E63]">{o.gatewayName}</td>
+                  <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">
+                    {formatInr(o.totalInr)}
+                  </td>
+                  <td className="px-6 py-3 text-xs font-semibold capitalize">
+                    <span
+                      className={
+                        o.paymentStatus === 'verified'
+                          ? 'text-[#1FAA7F]'
+                          : o.paymentStatus === 'pending_verification'
+                          ? 'text-amber-700'
+                          : 'text-rose-700'
+                      }
+                    >
+                      {o.paymentStatus.replace('_', ' ')}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="rounded-2xl border border-[#E5D4C2] bg-white p-6 lg:col-span-4">
+          <h2 className="text-base font-extrabold text-[#1C172B]">Popular Products</h2>
+          <div className="mt-4 space-y-3.5">
+            {popularBooks.map((book) => (
+              <div key={book.id} className="flex items-center justify-between gap-3 border-b border-[#E5D4C2]/60 pb-3 last:border-b-0">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-[#1C172B]">{book.title}</p>
+                  <p className="text-xs text-[#787085]">{book.author}</p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="font-mono text-xs font-bold tabular-nums text-[#1C172B]">
+                    {formatInr(book.discountPriceInr ?? book.priceInr)}
+                  </p>
+                  <p className="font-mono text-[11px] tabular-nums text-[#1FAA7F]">
+                    {book.salesCount} sales
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

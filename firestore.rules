@@ -1,0 +1,600 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'noteorbit.official@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/admin_users/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Blueprints (called on create AND update)
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'status']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone', 'city', 'state', 'status',
+          'joinedAt', 'purchasedEbookIds', 'totalSpentInr', 'ordersCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+        data.status in ['active', 'suspended'] &&
+        (!('joinedAt' in data) || (data.joinedAt is string && data.joinedAt.size() <= 40)) &&
+        (!('purchasedEbookIds' in data) || (data.purchasedEbookIds is list && data.purchasedEbookIds.size() <= 200)) &&
+        (!('totalSpentInr' in data) || (data.totalSpentInr is number && data.totalSpentInr >= 0)) &&
+        (!('ordersCount' in data) || (data.ordersCount is number && data.ordersCount >= 0)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 180 &&
+        data.role in ['admin', 'super_admin'] &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40));
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'shortName', 'slug']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'shortName', 'slug', 'description', 'thumbnail',
+          'displayOrder', 'coverVariant', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 60 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        (!('thumbnail' in data) || (data.thumbnail is string && data.thumbnail.size() <= 250000)) &&
+        (!('displayOrder' in data) || data.displayOrder is number) &&
+        (!('coverVariant' in data) || (data.coverVariant is string && data.coverVariant.size() <= 32)) &&
+        (!('status' in data) || data.status in ['active', 'inactive']) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidEbook(data) {
+      return data.keys().hasAll(['id', 'title', 'author', 'categoryId', 'priceInr', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'author', 'slug', 'categoryId', 'priceInr',
+          'discountPriceInr', 'coverImage', 'coverVariant', 'coverLabel',
+          'pdfFileName', 'pdfStorageKey', 'pdfSizeMb', 'hasDeliveryLink', 'pageCount', 'editionYear',
+          'format', 'language', 'description', 'tableOfContents', 'previewExcerpt',
+          'reviews', 'rating', 'reviewCount', 'salesCount', 'isFeatured',
+          'isBestSeller', 'isRecommended', 'status', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.categoryId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.author is string && data.author.size() >= 1 && data.author.size() <= 120 &&
+        data.priceInr is number && data.priceInr >= 0 &&
+        (!('discountPriceInr' in data) || data.discountPriceInr == null || (data.discountPriceInr is number && data.discountPriceInr >= 0)) &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 240)) &&
+        (!('slug' in data) || (data.slug is string && data.slug.size() <= 160)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 3000)) &&
+        (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 200)) &&
+        (!('pdfStorageKey' in data) || (data.pdfStorageKey is string && data.pdfStorageKey.size() <= 200)) &&
+        (!('hasDeliveryLink' in data) || data.hasDeliveryLink is bool) &&
+        (!('tableOfContents' in data) || (data.tableOfContents is list && data.tableOfContents.size() <= 60)) &&
+        (!('previewExcerpt' in data) || (data.previewExcerpt is list && data.previewExcerpt.size() <= 20)) &&
+        (!('reviews' in data) || (data.reviews is list && data.reviews.size() <= 50)) &&
+        data.status in ['published', 'draft'];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'orderRef', 'userId', 'customerName', 'customerEmail',
+          'totalInr', 'currency', 'paymentStatus', 'deliveryStatus'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'orderRef', 'userId', 'customerId', 'customerName', 'customerEmail',
+          'customerPhone', 'billingAddress', 'billingCity', 'billingState',
+          'billingPincode', 'items', 'subtotalInr', 'discountInr', 'totalInr',
+          'currency', 'couponCode', 'gatewayId', 'gatewayName', 'paymentMethodType',
+          'transactionRef', 'paymentStatus', 'deliveryStatus', 'refundStatus',
+          'emailDeliveryStatus', 'confirmationEmailSent', 'confirmationEmailSentAt',
+          'notes', 'createdAt', 'verifiedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.orderRef is string && data.orderRef.size() >= 1 && data.orderRef.size() <= 80 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 180 &&
+        data.totalInr is number && data.totalInr >= 0 &&
+        data.currency == 'INR' &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 50)) &&
+        (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('emailDeliveryStatus' in data) || data.emailDeliveryStatus in ['not_sent', 'sent', 'failed', 'pending']) &&
+        (!('confirmationEmailSent' in data) || data.confirmationEmailSent is bool) &&
+        (!('confirmationEmailSentAt' in data) || (data.confirmationEmailSentAt is string && data.confirmationEmailSentAt.size() <= 60)) &&
+        data.paymentStatus in ['pending_verification', 'verified', 'failed', 'refunded'] &&
+        data.deliveryStatus in ['awaiting_payment', 'queued', 'delivered', 'revoked'];
+    }
+
+    function isValidGoogleDriveUrl(url) {
+      return url is string &&
+        url.size() >= 20 &&
+        url.size() <= 600 &&
+        (url.matches('^https://drive\\.google\\.com/.*') || url.matches('^https://docs\\.google\\.com/.*'));
+    }
+
+    function isValidDeliveryLink(data) {
+      return data.keys().hasAll(['ebookId', 'googleDriveUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['ebookId', 'googleDriveUrl', 'updatedAt']) &&
+        isValidId(data.ebookId) &&
+        isValidGoogleDriveUrl(data.googleDriveUrl) &&
+        data.updatedAt is string && data.updatedAt.size() <= 60;
+    }
+
+    function isValidOrderDelivery(data) {
+      return data.keys().hasAll(['ebookId', 'userId', 'orderId', 'title', 'googleDriveUrl', 'grantedAt']) &&
+        data.keys().hasOnly(['ebookId', 'userId', 'orderId', 'title', 'googleDriveUrl', 'grantedAt']) &&
+        isValidId(data.ebookId) &&
+        isValidId(data.userId) &&
+        isValidId(data.orderId) &&
+        data.title is string && data.title.size() <= 160 &&
+        isValidGoogleDriveUrl(data.googleDriveUrl) &&
+        data.grantedAt is string && data.grantedAt.size() <= 60;
+    }
+
+    function isValidOrderItem(data) {
+      return data.keys().hasAll(['ebookId', 'title', 'priceInr', 'quantity']) &&
+        data.keys().hasOnly(['ebookId', 'title', 'author', 'priceInr', 'quantity']) &&
+        isValidId(data.ebookId) &&
+        data.title is string && data.title.size() <= 160 &&
+        data.priceInr is number && data.priceInr >= 0 &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 20;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'orderId', 'userId', 'amountInr', 'currency', 'status']) &&
+        data.keys().hasOnly(['id', 'orderId', 'userId', 'gatewayId', 'amountInr', 'currency', 'status', 'providerRef', 'verifiedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.orderId) &&
+        isValidId(data.userId) &&
+        data.amountInr is number && data.amountInr >= 0 &&
+        data.currency == 'INR' &&
+        data.status in ['pending_verification', 'verified', 'failed', 'refunded'];
+    }
+
+    function isValidGateway(data) {
+      return data.keys().hasAll(['id', 'name', 'displayName', 'providerType', 'enabled', 'isConfigured']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'displayName', 'providerType', 'description', 'enabled',
+          'isConfigured', 'isDefault', 'displayOrder', 'mode', 'apiBaseUrl',
+          'apiEndpoint', 'requestMethod', 'authMethod', 'merchantId', 'apiKeyHint',
+          'hasSecretStored', 'webhookUrl', 'callbackUrl', 'headers', 'parameters',
+          'responseOrderIdPath', 'responsePaymentUrlPath', 'successStatusMapping',
+          'failureStatusMapping', 'supportedCurrencies', 'paymentMethods',
+          'logoBadge', 'transactionCount', 'successfulCount', 'failedCount',
+          'lastTransactionAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.providerType in ['cashfree', 'razorpay', 'phonepe', 'payu', 'custom'] &&
+        data.enabled is bool &&
+        data.isConfigured is bool &&
+        (!('headers' in data) || (data.headers is list && data.headers.size() <= 20)) &&
+        (!('parameters' in data) || (data.parameters is list && data.parameters.size() <= 20)) &&
+        (!('supportedCurrencies' in data) || (data.supportedCurrencies is list && data.supportedCurrencies.size() <= 10)) &&
+        (!('paymentMethods' in data) || (data.paymentMethods is list && data.paymentMethods.size() <= 15));
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['id', 'userId', 'orderId', 'amountInr', 'currency', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'orderId', 'orderRef', 'gatewayId', 'gatewayName',
+          'amountInr', 'currency', 'status', 'providerRef', 'signatureVerified',
+          'webhookReceived', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.orderId) &&
+        data.amountInr is number && data.amountInr >= 0 &&
+        data.currency == 'INR' &&
+        data.status in ['pending_verification', 'verified', 'failed', 'refunded'];
+    }
+
+    function isValidDownload(data) {
+      return data.keys().hasAll(['id', 'userId', 'ebookId', 'ebookTitle', 'downloadedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'ebookId', 'ebookTitle', 'orderId', 'downloadedAt', 'format', 'deviceLabel']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.ebookId is string && data.ebookId.size() <= 128 &&
+        data.ebookTitle is string && data.ebookTitle.size() <= 160 &&
+        data.downloadedAt is string && data.downloadedAt.size() <= 40;
+    }
+
+    function isValidQrSettings(data) {
+      return data.keys().hasAll(['enabled', 'merchantUpiId', 'merchantDisplayName']) &&
+        data.keys().hasOnly([
+          'enabled', 'merchantUpiId', 'merchantDisplayName',
+          'customQrImageUrl', 'instructions', 'displayOrder', 'requireUtrInput'
+        ]) &&
+        data.enabled is bool &&
+        data.merchantUpiId is string && data.merchantUpiId.size() <= 120 &&
+        data.merchantDisplayName is string && data.merchantDisplayName.size() <= 120 &&
+        (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 800));
+    }
+
+    function isValidCoupon(data) {
+      return data.keys().hasAll(['id', 'code', 'discountPercent', 'minOrderInr', 'active']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'description', 'discountType', 'discountValue',
+          'discountPercent', 'minOrderInr', 'maxDiscountInr', 'startDate',
+          'expiryDate', 'usageLimitTotal', 'usageLimitPerCustomer',
+          'usedCount', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        (!('discountType' in data) || data.discountType in ['percent', 'fixed']) &&
+        (!('discountValue' in data) || (data.discountValue is number && data.discountValue >= 0)) &&
+        data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 90 &&
+        data.minOrderInr is number && data.minOrderInr >= 0 &&
+        (!('maxDiscountInr' in data) || data.maxDiscountInr == null || (data.maxDiscountInr is number && data.maxDiscountInr >= 0)) &&
+        (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 40)) &&
+        (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 40)) &&
+        (!('usageLimitTotal' in data) || data.usageLimitTotal == null || (data.usageLimitTotal is number && data.usageLimitTotal >= 1)) &&
+        (!('usageLimitPerCustomer' in data) || data.usageLimitPerCustomer == null || (data.usageLimitPerCustomer is number && data.usageLimitPerCustomer >= 1)) &&
+        (!('usedCount' in data) || (data.usedCount is number && data.usedCount >= 0)) &&
+        data.active is bool &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidCouponUsage(data) {
+      return data.keys().hasAll(['id', 'couponId', 'couponCode', 'orderId', 'orderRef', 'customerEmail', 'discountInr', 'usedAt']) &&
+        data.keys().hasOnly(['id', 'couponId', 'couponCode', 'orderId', 'orderRef', 'userId', 'customerEmail', 'discountInr', 'usedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.couponId) &&
+        isValidId(data.orderId) &&
+        data.couponCode is string && data.couponCode.size() <= 40 &&
+        data.orderRef is string && data.orderRef.size() <= 80 &&
+        data.customerEmail is string && data.customerEmail.size() <= 180 &&
+        data.discountInr is number && data.discountInr >= 0 &&
+        data.usedAt is string && data.usedAt.size() <= 40;
+    }
+
+    function isValidPopup(data) {
+      return data.keys().hasAll(['id', 'title', 'enabled', 'frequency', 'targetPages']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'imageUrl', 'ctaLabel', 'ctaUrl',
+          'enabled', 'startDate', 'expiryDate', 'frequency', 'targetPages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 250000)) &&
+        (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 60)) &&
+        (!('ctaUrl' in data) || (data.ctaUrl is string && data.ctaUrl.size() <= 500)) &&
+        data.enabled is bool &&
+        (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 40)) &&
+        (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 40)) &&
+        data.frequency in ['always', 'once_per_session', 'once_per_day', 'once_ever'] &&
+        data.targetPages is list && data.targetPages.size() <= 15 &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 40)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidWebsiteSettings(data) {
+      return data.keys().hasAll(['brandName', 'tagline', 'supportEmail']) &&
+        data.keys().hasOnly([
+          'brandName', 'logoUrl', 'tagline', 'supportEmail', 'supportPhone', 'officeAddress',
+          'currencySymbol', 'seoTitle', 'seoDescription', 'heroSlides',
+          'featuredEbookIds', 'aboutHeadline', 'aboutStory', 'termsPolicy',
+          'privacyPolicy', 'refundPolicy', 'deliveryPolicy'
+        ]) &&
+        data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 200000)) &&
+        data.tagline is string && data.tagline.size() <= 200 &&
+        data.supportEmail is string && data.supportEmail.size() <= 180 &&
+        (!('heroSlides' in data) || (data.heroSlides is list && data.heroSlides.size() <= 10)) &&
+        (!('featuredEbookIds' in data) || (data.featuredEbookIds is list && data.featuredEbookIds.size() <= 20));
+    }
+
+    function isValidEmailSettings(data) {
+      return data.keys().hasAll(['provider', 'senderEmail', 'senderName']) &&
+        data.keys().hasOnly([
+          'provider', 'smtpHost', 'smtpPort', 'smtpUsername', 'hasPasswordStored',
+          'hasApiKeyStored', 'senderEmail', 'senderName', 'encryption',
+          'automaticEmailsEnabled', 'attachPdfUnderMb', 'lastActivityAt'
+        ]) &&
+        data.provider in ['resend', 'smtp', 'gmail_smtp', 'custom_smtp'] &&
+        data.senderEmail is string && data.senderEmail.size() <= 180 &&
+        data.senderName is string && data.senderName.size() <= 120;
+    }
+
+    function isValidEmailTemplate(data) {
+      return data.keys().hasAll(['id', 'key', 'name', 'subject', 'body', 'enabled']) &&
+        data.keys().hasOnly(['id', 'key', 'name', 'subject', 'body', 'enabled', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() <= 120 &&
+        data.subject is string && data.subject.size() <= 240 &&
+        data.body is string && data.body.size() <= 5000 &&
+        data.enabled is bool;
+    }
+
+    function isValidEmailLog(data) {
+      return data.keys().hasAll(['id', 'recipient', 'templateName', 'status', 'sentAt']) &&
+        data.keys().hasOnly([
+          'id', 'recipient', 'templateName', 'subject', 'emailType',
+          'orderId', 'orderRef', 'status', 'provider', 'providerMessageId',
+          'failureReason', 'sentAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.recipient is string && data.recipient.size() <= 180 &&
+        data.templateName is string && data.templateName.size() <= 120 &&
+        (!('emailType' in data) || data.emailType in ['purchase_confirmation', 'account', 'password_reset', 'delivery', 'refund', 'test', 'other']) &&
+        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 500)) &&
+        (!('providerMessageId' in data) || (data.providerMessageId is string && data.providerMessageId.size() <= 160)) &&
+        data.status in ['accepted', 'delivered', 'pending', 'failed', 'demo_simulated'];
+    }
+
+    function isValidAiGeneration(data) {
+      return data.keys().hasAll(['id', 'toolKey', 'prompt', 'output', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'toolKey', 'prompt', 'output', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.toolKey is string && data.toolKey.size() <= 40 &&
+        data.prompt is string && data.prompt.size() <= 3000 &&
+        data.output is string && data.output.size() <= 8000;
+    }
+
+    // 4. Health Connection Probe (read-only)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 5. Users (PII strictly isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && isVerifiedEmail() && isOwner(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'active' &&
+        (!('purchasedEbookIds' in incoming()) || incoming().purchasedEbookIds.size() == 0) &&
+        (!('totalSpentInr' in incoming()) || incoming().totalSpentInr == 0) &&
+        (!('ordersCount' in incoming()) || incoming().ordersCount == 0);
+      allow update: if isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() || (
+          isVerifiedEmail() && isOwner(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'city', 'state', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 6. Admin Users (authoritative RBAC documents)
+    match /admin_users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isAdmin() && isValidAdminUser(incoming());
+      allow update: if isValidId(userId) && isAdmin() && isValidAdminUser(incoming());
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 7. Public Catalog Collections
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming());
+      allow update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming());
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /ebooks/{ebookId} {
+      allow get: if isValidId(ebookId) && (existing().status == 'published' || isAdmin());
+      allow list: if existing().status == 'published' || isAdmin();
+      allow create: if isValidId(ebookId) && isAdmin() && isValidEbook(incoming());
+      allow update: if isValidId(ebookId) && isAdmin() && isValidEbook(incoming());
+      allow delete: if isValidId(ebookId) && isAdmin();
+    }
+
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(couponId) && isAdmin() && isValidCoupon(incoming());
+      allow update: if isValidId(couponId) && isAdmin() && isValidCoupon(incoming());
+      allow delete: if isValidId(couponId) && isAdmin();
+    }
+
+    match /coupon_usages/{usageId} {
+      allow get: if isValidId(usageId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(usageId) && isAdmin() && isValidCouponUsage(incoming());
+      allow update, delete: if isValidId(usageId) && isAdmin();
+    }
+
+    match /popups/{popupId} {
+      allow get: if isValidId(popupId) && (existing().enabled == true || isAdmin());
+      allow list: if existing().enabled == true || isAdmin();
+      allow create: if isValidId(popupId) && isAdmin() && isValidPopup(incoming());
+      allow update: if isValidId(popupId) && isAdmin() && isValidPopup(incoming());
+      allow delete: if isValidId(popupId) && isAdmin();
+    }
+
+    match /website_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId) && isAdmin() && isValidWebsiteSettings(incoming());
+      allow update: if isValidId(settingId) && isAdmin() && isValidWebsiteSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /qr_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId) && isAdmin() && isValidQrSettings(incoming());
+      allow update: if isValidId(settingId) && isAdmin() && isValidQrSettings(incoming());
+      allow delete: if false;
+    }
+
+    // 8. Dynamic Payment Gateways (enabled configs public read; zero secrets stored)
+    match /payment_gateways/{gatewayId} {
+      allow get: if isValidId(gatewayId) && (existing().enabled == true || isAdmin());
+      allow list: if existing().enabled == true || isAdmin();
+      allow create: if isValidId(gatewayId) && isAdmin() && isValidGateway(incoming());
+      allow update: if isValidId(gatewayId) && isAdmin() && isValidGateway(incoming());
+      allow delete: if isValidId(gatewayId) && isAdmin();
+    }
+
+    // 9. Orders & Subcollection Items
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isVerifiedEmail() && isValidOrder(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().paymentStatus == 'pending_verification' &&
+        incoming().deliveryStatus == 'awaiting_payment';
+      allow update: if isValidId(orderId) && isAdmin() && isValidOrder(incoming()) &&
+        incoming().userId == existing().userId;
+      allow delete: if isValidId(orderId) && isAdmin();
+
+      match /items/{itemId} {
+        allow get: if isValidId(orderId) && isValidId(itemId) && (
+          isAdmin() ||
+          (isSignedIn() && get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid)
+        );
+        allow list: if isAdmin() || (
+          isSignedIn() && get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+        );
+        allow create: if isValidId(orderId) && isValidId(itemId) && isVerifiedEmail() && isValidOrderItem(incoming()) && (
+          isAdmin() ||
+          getAfter(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.auth.uid
+        );
+        allow update, delete: if isValidId(orderId) && isValidId(itemId) && isAdmin();
+      }
+
+      // Verified-purchase Google Drive access links (owner or admin read; admin write only)
+      match /delivery/{ebookId} {
+        allow get: if isValidId(orderId) && isValidId(ebookId) && (
+          isAdmin() ||
+          (isSignedIn() && existing().userId == request.auth.uid)
+        );
+        allow list: if isAdmin() || (
+          isSignedIn() && existing().userId == request.auth.uid
+        );
+        allow create, update: if isValidId(orderId) && isValidId(ebookId) && isAdmin() && isValidOrderDelivery(incoming());
+        allow delete: if isValidId(orderId) && isValidId(ebookId) && isAdmin();
+      }
+    }
+
+    // 9b. Admin-only Google Drive master delivery URLs (never publicly readable)
+    match /ebook_delivery_links/{ebookId} {
+      allow get: if isValidId(ebookId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(ebookId) && isAdmin() && isValidDeliveryLink(incoming());
+      allow delete: if isValidId(ebookId) && isAdmin();
+    }
+
+    // 10. Payments & Transactions
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(paymentId) && isAdmin() && isValidPayment(incoming());
+      allow update: if isValidId(paymentId) && isAdmin() && isValidPayment(incoming());
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /payment_transactions/{txnId} {
+      allow get: if isValidId(txnId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(txnId) && isVerifiedEmail() && isValidTransaction(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending_verification' &&
+        incoming().signatureVerified == false &&
+        incoming().webhookReceived == false;
+      allow update: if isValidId(txnId) && isAdmin() && isValidTransaction(incoming());
+      allow delete: if isValidId(txnId) && isAdmin();
+    }
+
+    // 11. Downloads Audit Log
+    match /downloads/{downloadId} {
+      allow get: if isValidId(downloadId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(downloadId) && isVerifiedEmail() && isValidDownload(incoming()) &&
+        incoming().userId == request.auth.uid;
+      allow update, delete: if isValidId(downloadId) && isAdmin();
+    }
+
+    // 12. Admin-Only Operational Collections
+    match /email_settings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) && isAdmin() && isValidEmailSettings(incoming());
+      allow update: if isValidId(settingId) && isAdmin() && isValidEmailSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /email_templates/{templateId} {
+      allow get: if isValidId(templateId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(templateId) && isAdmin() && isValidEmailTemplate(incoming());
+      allow update: if isValidId(templateId) && isAdmin() && isValidEmailTemplate(incoming());
+      allow delete: if isValidId(templateId) && isAdmin();
+    }
+
+    match /email_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() && isValidEmailLog(incoming());
+      allow update: if isValidId(logId) && isAdmin() && isValidEmailLog(incoming());
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /ai_generations/{genId} {
+      allow get: if isValidId(genId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(genId) && isAdmin() && isValidAiGeneration(incoming());
+      allow update: if isValidId(genId) && isAdmin() && isValidAiGeneration(incoming());
+      allow delete: if isValidId(genId) && isAdmin();
+    }
+  }
+}

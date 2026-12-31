@@ -1,0 +1,6 @@
+{
+  "name": "NoteOrbit",
+  "description": "Curated digital eBook marketplace and dynamic payment gateway admin platform featuring instant verified PDF delivery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,420 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private reader profile and PII isolated to owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "joinedAt": { "type": "string", "maxLength": 40 },
+        "purchasedEbookIds": { "type": "array" },
+        "totalSpentInr": { "type": "number" },
+        "ordersCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "status"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authoritative admin role record used by Firestore security rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "super_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Public storefront eBook shelf category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "shortName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "thumbnail": { "type": "string", "maxLength": 600 },
+        "displayOrder": { "type": "number" },
+        "coverVariant": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "name", "shortName", "slug"]
+    },
+    "Ebook": {
+      "title": "Ebook",
+      "description": "Digital eBook catalog listing with private PDF storage key reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "priceInr": { "type": "number" },
+        "discountPriceInr": { "type": "number" },
+        "coverImage": { "type": "string", "maxLength": 600 },
+        "coverVariant": { "type": "string", "maxLength": 32 },
+        "coverLabel": { "type": "string", "maxLength": 80 },
+        "pdfFileName": { "type": "string", "maxLength": 200 },
+        "pdfStorageKey": { "type": "string", "maxLength": 200 },
+        "pdfSizeMb": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "editionYear": { "type": "number" },
+        "format": { "type": "string", "maxLength": 60 },
+        "language": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "tableOfContents": { "type": "array" },
+        "previewExcerpt": { "type": "array" },
+        "reviews": { "type": "array" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "salesCount": { "type": "number" },
+        "isFeatured": { "type": "boolean" },
+        "isBestSeller": { "type": "boolean" },
+        "isRecommended": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "title", "author", "categoryId", "priceInr", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order with strict pending_verification creation gate and admin-only reconciliation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderRef": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "billingAddress": { "type": "string", "maxLength": 240 },
+        "billingCity": { "type": "string", "maxLength": 80 },
+        "billingState": { "type": "string", "maxLength": 80 },
+        "billingPincode": { "type": "string", "maxLength": 20 },
+        "items": { "type": "array" },
+        "subtotalInr": { "type": "number" },
+        "discountInr": { "type": "number" },
+        "totalInr": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "couponCode": { "type": "string", "maxLength": 40 },
+        "gatewayId": { "type": "string", "maxLength": 128 },
+        "gatewayName": { "type": "string", "maxLength": 120 },
+        "paymentMethodType": { "type": "string", "enum": ["gateway", "upi_qr"] },
+        "transactionRef": { "type": "string", "maxLength": 120 },
+        "paymentStatus": { "type": "string", "enum": ["pending_verification", "verified", "failed", "refunded"] },
+        "deliveryStatus": { "type": "string", "enum": ["awaiting_payment", "queued", "delivered", "revoked"] },
+        "refundStatus": { "type": "string", "enum": ["none", "requested", "refunded"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "verifiedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "orderRef", "userId", "customerName", "customerEmail", "totalInr", "currency", "paymentStatus", "deliveryStatus"]
+    },
+    "OrderItem": {
+      "title": "OrderItem",
+      "description": "Line item stored as a subcollection under orders/{orderId}/items/{itemId}.",
+      "type": "object",
+      "properties": {
+        "ebookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "author": { "type": "string", "maxLength": 120 },
+        "priceInr": { "type": "number" },
+        "quantity": { "type": "number" }
+      },
+      "required": ["ebookId", "title", "priceInr", "quantity"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Authoritative payment reconciliation record managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "gatewayId": { "type": "string", "maxLength": 128 },
+        "amountInr": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": { "type": "string", "enum": ["pending_verification", "verified", "failed", "refunded"] },
+        "providerRef": { "type": "string", "maxLength": 120 },
+        "verifiedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "orderId", "userId", "amountInr", "currency", "status"]
+    },
+    "PaymentGateway": {
+      "title": "PaymentGateway",
+      "description": "Dynamic payment gateway configuration (zero plaintext secrets stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "providerType": { "type": "string", "enum": ["cashfree", "razorpay", "phonepe", "payu", "custom"] },
+        "description": { "type": "string", "maxLength": 400 },
+        "enabled": { "type": "boolean" },
+        "isConfigured": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "mode": { "type": "string", "enum": ["sandbox", "production"] },
+        "apiBaseUrl": { "type": "string", "maxLength": 300 },
+        "apiEndpoint": { "type": "string", "maxLength": 200 },
+        "requestMethod": { "type": "string", "enum": ["POST", "PUT", "GET"] },
+        "authMethod": { "type": "string", "maxLength": 60 },
+        "merchantId": { "type": "string", "maxLength": 120 },
+        "apiKeyHint": { "type": "string", "maxLength": 120 },
+        "hasSecretStored": { "type": "boolean" },
+        "webhookUrl": { "type": "string", "maxLength": 300 },
+        "callbackUrl": { "type": "string", "maxLength": 300 },
+        "headers": { "type": "array" },
+        "parameters": { "type": "array" },
+        "responseOrderIdPath": { "type": "string", "maxLength": 120 },
+        "responsePaymentUrlPath": { "type": "string", "maxLength": 120 },
+        "successStatusMapping": { "type": "string", "maxLength": 80 },
+        "failureStatusMapping": { "type": "string", "maxLength": 80 },
+        "supportedCurrencies": { "type": "array" },
+        "paymentMethods": { "type": "array" },
+        "logoBadge": { "type": "string", "maxLength": 4 },
+        "transactionCount": { "type": "number" },
+        "successfulCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "lastTransactionAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "displayName", "providerType", "enabled", "isConfigured"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Transaction log per order and gateway.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderRef": { "type": "string", "maxLength": 80 },
+        "gatewayId": { "type": "string", "maxLength": 128 },
+        "gatewayName": { "type": "string", "maxLength": 120 },
+        "amountInr": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": { "type": "string", "enum": ["pending_verification", "verified", "failed", "refunded"] },
+        "providerRef": { "type": "string", "maxLength": 120 },
+        "signatureVerified": { "type": "boolean" },
+        "webhookReceived": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "userId", "orderId", "amountInr", "currency", "status"]
+    },
+    "QrSettings": {
+      "title": "QrSettings",
+      "description": "Public UPI QR checkout display settings managed by admins.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "merchantUpiId": { "type": "string", "maxLength": 120 },
+        "merchantDisplayName": { "type": "string", "maxLength": 120 },
+        "customQrImageUrl": { "type": "string", "maxLength": 1200 },
+        "instructions": { "type": "string", "maxLength": 800 },
+        "displayOrder": { "type": "number" },
+        "requireUtrInput": { "type": "boolean" }
+      },
+      "required": ["enabled", "merchantUpiId", "merchantDisplayName"]
+    },
+    "EmailSettings": {
+      "title": "EmailSettings",
+      "description": "Admin-only email provider configuration metadata (no plaintext passwords).",
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "enum": ["resend", "smtp", "gmail_smtp", "custom_smtp"] },
+        "smtpHost": { "type": "string", "maxLength": 180 },
+        "smtpPort": { "type": "string", "maxLength": 16 },
+        "smtpUsername": { "type": "string", "maxLength": 180 },
+        "hasPasswordStored": { "type": "boolean" },
+        "hasApiKeyStored": { "type": "boolean" },
+        "senderEmail": { "type": "string", "maxLength": 180 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "encryption": { "type": "string", "enum": ["TLS", "SSL", "NONE"] },
+        "automaticEmailsEnabled": { "type": "boolean" },
+        "attachPdfUnderMb": { "type": "number" },
+        "lastActivityAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["provider", "senderEmail", "senderName"]
+    },
+    "EmailTemplate": {
+      "title": "EmailTemplate",
+      "description": "Editable transactional email template managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "key": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 240 },
+        "body": { "type": "string", "maxLength": 5000 },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "key", "name", "subject", "body", "enabled"]
+    },
+    "EmailLog": {
+      "title": "EmailLog",
+      "description": "Admin-only email dispatch log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipient": { "type": "string", "maxLength": 180 },
+        "templateName": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 240 },
+        "orderRef": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["delivered", "pending", "failed", "demo_simulated"] },
+        "provider": { "type": "string", "maxLength": 80 },
+        "sentAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "recipient", "templateName", "status", "sentAt"]
+    },
+    "DownloadRecord": {
+      "title": "DownloadRecord",
+      "description": "Audit record of customer PDF downloads.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ebookId": { "type": "string", "maxLength": 128 },
+        "ebookTitle": { "type": "string", "maxLength": 160 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "downloadedAt": { "type": "string", "maxLength": 40 },
+        "format": { "type": "string", "maxLength": 60 },
+        "deviceLabel": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "userId", "ebookId", "ebookTitle", "downloadedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Storefront promotional discount code.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "discountPercent": { "type": "number" },
+        "minOrderInr": { "type": "number" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "code", "discountPercent", "minOrderInr", "active"]
+    },
+    "WebsiteSettings": {
+      "title": "WebsiteSettings",
+      "description": "Storefront branding, hero banners, SEO metadata, and policies.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "supportEmail": { "type": "string", "maxLength": 180 },
+        "supportPhone": { "type": "string", "maxLength": 60 },
+        "officeAddress": { "type": "string", "maxLength": 300 },
+        "currencySymbol": { "type": "string", "maxLength": 8 },
+        "seoTitle": { "type": "string", "maxLength": 160 },
+        "seoDescription": { "type": "string", "maxLength": 400 },
+        "heroSlides": { "type": "array" },
+        "featuredEbookIds": { "type": "array" },
+        "aboutHeadline": { "type": "string", "maxLength": 240 },
+        "aboutStory": { "type": "string", "maxLength": 2000 },
+        "termsPolicy": { "type": "string", "maxLength": 4000 },
+        "privacyPolicy": { "type": "string", "maxLength": 4000 },
+        "refundPolicy": { "type": "string", "maxLength": 4000 },
+        "deliveryPolicy": { "type": "string", "maxLength": 4000 }
+      },
+      "required": ["brandName", "tagline", "supportEmail"]
+    },
+    "AiGeneration": {
+      "title": "AiGeneration",
+      "description": "Admin AI Studio prompt and output log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toolKey": { "type": "string", "maxLength": 40 },
+        "prompt": { "type": "string", "maxLength": 3000 },
+        "output": { "type": "string", "maxLength": 8000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "toolKey", "prompt", "output", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private reader accounts isolated by UID or admin role."
+    },
+    "/admin_users/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Explicit administrator membership documents."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Public storefront categories; admin write."
+    },
+    "/ebooks/{ebookId}": {
+      "schema": { "$ref": "#/entities/Ebook" },
+      "description": "Published eBooks readable publicly; drafts and writes admin-only."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Orders owned by userId; creation forced to pending_verification."
+    },
+    "/orders/{orderId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/OrderItem" },
+      "description": "Order line-item subcollection gated by parent order ownership."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Verified payment settlement records."
+    },
+    "/payment_gateways/{gatewayId}": {
+      "schema": { "$ref": "#/entities/PaymentGateway" },
+      "description": "Enabled dynamic payment gateway definitions (no secrets stored)."
+    },
+    "/payment_transactions/{txnId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Transaction ledger records per order."
+    },
+    "/qr_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/QrSettings" },
+      "description": "Merchant UPI QR display configuration."
+    },
+    "/email_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/EmailSettings" },
+      "description": "Admin-only email provider metadata."
+    },
+    "/email_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/EmailTemplate" },
+      "description": "Admin-only editable email templates."
+    },
+    "/email_logs/{logId}": {
+      "schema": { "$ref": "#/entities/EmailLog" },
+      "description": "Admin-only email delivery logs."
+    },
+    "/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadRecord" },
+      "description": "Customer PDF download audit log."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Active discount coupon definitions."
+    },
+    "/website_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WebsiteSettings" },
+      "description": "Storefront branding, banners, SEO, and policies."
+    },
+    "/ai_generations/{genId}": {
+      "schema": { "$ref": "#/entities/AiGeneration" },
+      "description": "Admin-only AI studio history."
+    }
+  }
+}
